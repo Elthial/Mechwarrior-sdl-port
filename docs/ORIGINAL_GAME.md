@@ -4,9 +4,10 @@ Supply a legally obtained MechWarrior (1989 DOS) installation using
 `src/Run-MechWarrior.ps1 -GameDirectory PATH`, or place it in the ignored
 `assets/original-game` directory.
 
-The port reads supported original BTECH.EXE/MW_MAIN.EXE tables as well as resource
-files. Copying only model or picture files is insufficient. Do not replace the
-original executables with the port executable. No installation is bundled.
+The launcher is built into the port. You can omit `MW.EXE` from the game
+directory. Keep `MW_MAIN.EXE`, `MW_EGA.EXE` and `BTECH.EXE` alongside the
+original resource files. The port still reads data from those three programs.
+No installation is bundled.
 
 Saves, captures and logs go under ignored `local` directories rather than into
 your original installation. Keep original media safe; test edited resources in

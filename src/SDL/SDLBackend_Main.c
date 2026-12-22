@@ -105,20 +105,6 @@ static void UnsupportedCampaignCall(uint16_t codeOffset)
      * slot may still contain an unrelated device-probe diagnostic. */
     SDL_ClearError();MwSdlFail("Unconverted campaign callback");
 }
-static bool LoadResidentLauncher(const char *path)
-{
-    uint8_t header[0x1C],data[0x09EE];FILE *file=fopen(path,"rb");if (!file) return false;
-    bool loaded=false;
-    if (fread(header,1,sizeof(header),file)!=sizeof(header) || header[0]!='M' || header[1]!='Z') goto finished;
-    uint16_t paragraphs=(uint16_t)(header[8]|((uint16_t)header[9]<<8));
-    /* MW.EXE load0800, resident data0806, real transfer offset0004. */
-    if (fseek(file,(long)paragraphs*0x10+0x60,SEEK_SET)!=0) goto finished;
-    if (fread(data,1,sizeof(data),file)!=sizeof(data) || ferror(file)) goto finished;
-    loaded=MwImportLauncherInitialData(data,sizeof(data));
-finished:
-    if (fclose(file)!=0) loaded=false;
-    return loaded;
-}
 bool MwSdlInitialize(const char *gameDirectory,const char *captureDirectory)
 {
     if (initialized || strlen(gameDirectory)>=sizeof(installationDirectory)) return false;
@@ -127,7 +113,7 @@ bool MwSdlInitialize(const char *gameDirectory,const char *captureDirectory)
     if (!MwHostDosPath(path, sizeof(path), gameDirectory, "MW_MAIN.EXE", true)
         || !MwHostLoadCampaignInitialData(path) || !MwHostLoadCampaignEventText(path)
         || !MwHostLoadCampaignMusicData(path) || !MwHostSetOriginalGameDirectory(gameDirectory)) return false;
-    if (!MwHostDosPath(path, sizeof(path), gameDirectory, "MW.EXE", true) || !LoadResidentLauncher(path)) return false;
+    MwInitializeResidentLauncher();
     if (!SDL_Init(SDL_INIT_VIDEO|SDL_INIT_AUDIO|SDL_INIT_EVENTS)) return false;
     const char *configuredSaveDirectory=getenv("MECHWARRIOR_SAVE_DIRECTORY");
     bool saveDirectorySet;
