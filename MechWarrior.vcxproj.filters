@@ -41,6 +41,7 @@
     <ClInclude Include="src\include\mechwarrior\campaign_state.h"><Filter>Headers\mechwarrior</Filter></ClInclude>
     <ClInclude Include="src\include\mechwarrior\campaign_travel.h"><Filter>Headers\mechwarrior</Filter></ClInclude>
     <ClInclude Include="src\include\mechwarrior\campaign_ui.h"><Filter>Headers\mechwarrior</Filter></ClInclude>
+    <ClInclude Include="src\Original\Memory\MW_MAIN_1090_UI.h"><Filter>Original\Memory</Filter></ClInclude>
     <ClInclude Include="src\include\mechwarrior\campaign.h"><Filter>Headers\mechwarrior</Filter></ClInclude>
     <ClInclude Include="src\include\mechwarrior\combat_ballistics.h"><Filter>Headers\mechwarrior</Filter></ClInclude>
     <ClInclude Include="src\include\mechwarrior\combat_cockpit.h"><Filter>Headers\mechwarrior</Filter></ClInclude>

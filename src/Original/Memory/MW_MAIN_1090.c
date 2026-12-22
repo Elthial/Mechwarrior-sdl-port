@@ -14,8 +14,7 @@
 #include "mechwarrior/campaign_travel.h"
 #include "mechwarrior/campaign_options.h"
 #include "mechwarrior/campaign_handoff.h"
-#include <stdlib.h>
-#include <string.h>
+#include "MW_MAIN_1090_UI.h"
 
 _Static_assert(sizeof(uint8_t) == 1, "Native BYTE width");
 _Static_assert(sizeof(uint16_t) == 2, "Native WORD width");
@@ -67,7 +66,6 @@ MwUiMenu *uiMenu;
 uint16_t selectedUiRecordIndex;
 uint16_t uiSelectionChangedCodeOffset, uiIdleCodeOffset;
 /* FF link probes are read BEFORE sentinel rejection. No invented early guard. */
-uint8_t hubFirstNavigationProbe,hubSecondNavigationProbe,hubThirdNavigationProbe;
 uint16_t panelOriginX, panelOriginY, panelWidth, panelHeight;
 uint16_t panelBorderPictureBase;
 uint16_t panelBorderEnabled;
@@ -141,8 +139,7 @@ uint16_t numericFieldDigitCount, numericCursorX, numericCursorY;
 uint8_t numericBackgroundColour, numericForegroundColour;
 
 /* Current planet, Great House and market state use WORDs even where the planet
- * record stores a BYTE. Startup loads the authored tables from the original
- * executable rather than substituting a default market. */
+ * record stores a BYTE. */
 uint16_t currentPlanetIndex, currentPlanetLandscapeIndex;
 uint16_t currentPlanetHouseIndex, currentPlanetMarketTier;
 uint16_t currentPlanetFacilityDisplayFlag;
@@ -346,9 +343,9 @@ uint8_t *mechDiagramBodyDamage;
 MwMechDiagramRectangle *mechDiagramRectangle;
 MwMechBodyDiagramLayout *mechBodyDiagramLayoutsByKind[CAMPAIGN_MECH_KIND_COUNT];
 
-MwUiMenu planetHubMenu = { planetHubRecords, HUB_UI_RECORD_COUNT, &hubFirstNavigationProbe };
-MwUiMenu contractHubMenu = { contractHubRecords, CONTRACT_HUB_UI_RECORD_COUNT, &hubSecondNavigationProbe };
-MwUiMenu remotePlanetHubMenu = { remotePlanetHubRecords, HUB_UI_RECORD_COUNT, &hubThirdNavigationProbe };
+MwUiMenu planetHubMenu = { planetHubRecords, HUB_UI_RECORD_COUNT, (const uint8_t *)&introSeventhLeftText.text[0x31] };
+MwUiMenu contractHubMenu = { contractHubRecords, CONTRACT_HUB_UI_RECORD_COUNT, (const uint8_t *)&introSeventhRightText.text[0x0D] };
+MwUiMenu remotePlanetHubMenu = { remotePlanetHubRecords, HUB_UI_RECORD_COUNT, (const uint8_t *)&introSeventhRightText.text[0x37] };
 /* FF probes alias362D (record15 X high),3B45 (kind9 failure8), and3B8B
  * (sensor price for kind8 low). Keep typed aliases, not host-endian BYTE casts. */
 MwUiMenu ownedUnitListMenu = { ownedUnitListUiRecords, 0x0D, NULL, &componentRepairUiRecords[15].x, 8 };
@@ -367,7 +364,6 @@ MwMarketUnitListRow marketUnitListRows[0x0D];
 MwComponentConditionTextRow marketSystemConditionRows[0x0A], marketWeaponConditionRows[0x0A];
 MwServiceCaption marketComponentDone;
 MwServiceCaption marketWeaponHeading;
-MwServiceCaption positionedText;
 uint16_t hubSelectedRecordIndex;
 MwBodyConditionText marketBodyCondition;
 static MwUiRecord rearmConfirmationRecords[2], saleConfirmationRecords[2], marketUnitListRecords[0x0D];
@@ -379,7 +375,7 @@ MwUiMenu saleConfirmationMenu={saleConfirmationRecords,2,NULL,&mechBodyDiagramLa
 MwUiMenu marketUnitListMenu={marketUnitListRecords,0x0D,(const uint8_t *)&repairWeaponLabelStorage[CAMPAIGN_UNIT_SHADOW_HAWK][4][2]}; /*380D, DONE label byte. */
 MwUiMenu marketMechMenu={marketMechRecords,3,NULL,&travelSquareRootValues[0x02DA],8}; /*529B, high BYTE. */
 MwUiMenu marketDropShipMenu={marketDropShipRecords,2,NULL,&travelSquareRootValues[0x02EF],8}; /*52C5, high BYTE. */
-MwUiMenu marketComponentMenu={marketComponentRecords,1,(const uint8_t *)&positionedText.text[0x10]}; /*5601, final space. */
+MwUiMenu marketComponentMenu={marketComponentRecords,1,(const uint8_t *)&travelHousePlanetRows[7].text[16]}; /*5601, eighth row. */
 MwUiMenu mechComplexMenu={mechComplexRecords,4,NULL,&repairWeaponConditionRows[1].display.y,0};
 char ammoBayFullText[0x12], noMarketMechsText[0x2E];
 char dealerPurchaseLimitText[0x33], purchaseInsufficientFundsText[0x17], ownedMechCapacityText[0x37];
@@ -458,121 +454,6 @@ uint16_t acceptedContractTargetHouseIndex,playerSkillProgress;
 uint8_t defaultHouseMissionTypeLimits[0x28],campaignDefaultCommanderNameBytes[0x0A];
 uint16_t companyMenuSelectedRow,barMenuSelectedRow,optionsMenuSelection;
 
-/* Installation data import. Decode once into the canonical C objects;
- * the input is never retained. These are file-format operations, not new
- * native game methods. Pointer topology is the reviewed shipped revision. */
-static void ImportInitialWords(const uint8_t *data, uint16_t offset, uint16_t *words, size_t count)
-{
-    for (size_t i=0;i<count;++i) words[i]=MwReadNativeWord(data,(uint16_t)(offset+i*2));
-}
-static void ImportInitialText(const uint8_t *data, uint16_t offset, MwPanelText *line, char *text, size_t count)
-{
-    line->x=MwReadNativeWord(data,offset);
-    line->y=MwReadNativeWord(data,(uint16_t)(offset+2));
-    line->colour=data[(uint16_t)(offset+4)];
-    memcpy(text,data+offset+5,count);line->text=text;
-}
-static bool ImportInitialString(const uint8_t *data, uint16_t offset, char *text, size_t capacity)
-{
-    if ((size_t)offset+capacity>NATIVE_SEGMENT_BYTE_COUNT) return false;
-    const uint8_t *end=memchr(data+offset,0,capacity);
-    if (!end) return false;
-    memcpy(text,data+offset,(size_t)(end-(data+offset))+1);return true;
-}
-static bool ImportTravelPanel(const uint8_t *data, uint16_t panelOffset,
-    MwPanelDescriptor *panel, MwServiceCaption *captions, uint16_t expectedLines)
-{
-    uint16_t header[8];ImportInitialWords(data,panelOffset,header,8);
-    panel->x=header[0];panel->y=header[1];panel->width=header[2];panel->bottomInset=header[3];
-    panel->lineCount=header[4];panel->borderEnabled=header[5];panel->lineSpacing=header[6];panel->background=header[7];
-    if (panel->lineCount!=expectedLines) return false;
-    for (uint16_t line=0;line<expectedLines;++line)
-    {
-        uint16_t offset=MwReadNativeWord(data,(uint16_t)(panelOffset+0x10+line*2));
-        if (!ImportInitialString(data,(uint16_t)(offset+5),captions[line].text,sizeof(captions[line].text))) return false;
-        ImportInitialText(data,offset,&captions[line].display,captions[line].text,0);
-        panel->lines[line]=&captions[line].display;
-    }
-    return true;
-}
-static bool ImportTravelCaption(const uint8_t *data, uint16_t offset, MwServiceCaption *caption)
-{
-    if (!ImportInitialString(data,(uint16_t)(offset+5),caption->text,sizeof(caption->text))) return false;
-    ImportInitialText(data,offset,&caption->display,caption->text,0);return true;
-}
-static void ImportTravelMenu(const uint8_t *data, uint16_t offset, MwUiMenu *menu)
-{
-    for (uint16_t index=0;index<menu->recordCount;++index)
-    {
-        const uint8_t *encoded=data+offset+index*CAMPAIGN_UI_RECORD_BYTES;
-        MwUiRecord *record=&menu->records[index];
-        record->enabled=encoded[0];record->textRecord=encoded[1];
-        record->x=MwReadNativeWord(encoded,2);record->y=MwReadNativeWord(encoded,4);
-        record->activateCodeOffset=MwReadNativeWord(encoded,6);record->pictureIndex=MwReadNativeWord(encoded,8);
-        record->upRecordIndex=encoded[10];record->downRecordIndex=encoded[11];
-        record->leftRecordIndex=encoded[12];record->rightRecordIndex=encoded[13];
-        record->text=NULL;record->textColour=NULL;
-    }
-}
-static bool ImportTravelUiData(const uint8_t *data)
-{
-    if (!ImportTravelPanel(data,0x5C35,&travelDestinationHeaderPanel,travelDestinationHeaderLabels,2)
-        || !ImportTravelPanel(data,0x5BF9,&travelCostPanel,&travelCostLabel,1)
-        || !ImportTravelPanel(data,0x5C17,&travelConfirmPanel,&travelConfirmLabel,1)
-        || !ImportTravelPanel(data,0x5C75,&travelBrowsePanel,&travelBrowseLabel,1)
-        || !ImportTravelPanel(data,0x5A0D,&travelHouseBrowserPanel,travelHouseBrowserLabels,TRAVEL_HOUSE_BROWSER_LINE_COUNT)) return false;
-    uint16_t panelHeader[8];ImportInitialWords(data,0x54E4,panelHeader,8);
-    travelHousePlanetPanel.x=panelHeader[0];travelHousePlanetPanel.y=panelHeader[1];
-    travelHousePlanetPanel.width=panelHeader[2];travelHousePlanetPanel.bottomInset=panelHeader[3];
-    travelHousePlanetPanel.lineCount=panelHeader[4];travelHousePlanetPanel.borderEnabled=panelHeader[5];
-    travelHousePlanetPanel.lineSpacing=panelHeader[6];travelHousePlanetPanel.background=panelHeader[7];
-    if (travelHousePlanetPanel.lineCount!=TRAVEL_HOUSE_PLANET_LINE_COUNT
-        || !ImportTravelCaption(data,0x5534,&travelHouseSearchCaption)
-        || !ImportTravelCaption(data,0x57FD,&travelHousePlanetCancelLabel)) return false;
-    travelHousePlanetPanel.lines[0]=&travelHouseSearchCaption.display;
-    for (uint16_t row=0;row<TRAVEL_PLANET_ROWS_PER_HOUSE;++row)
-    {
-        uint16_t rowOffset=0x554B+row*TRAVEL_PLANET_ROW_BYTES;
-        if (!ImportTravelCaption(data,rowOffset,&travelHousePlanetRows[row])) return false;
-        travelHousePlanetPanel.lines[row+1]=&travelHousePlanetRows[row].display;
-    }
-    travelHousePlanetPanel.lines[TRAVEL_HOUSE_PLANET_LINE_COUNT-1]=&travelHousePlanetCancelLabel.display;
-    ImportTravelMenu(data,0x5A7B,&travelHouseBrowserMenu);
-    for (uint16_t house=0;house<TRAVEL_HOUSE_COUNT;++house)
-    {
-        travelHouseBrowserMenu.records[house].text=travelHouseBrowserLabels[house+1].text;
-        travelHouseBrowserMenu.records[house].textColour=&travelHouseBrowserLabels[house+1].display.colour;
-        uint16_t textOffset=MwReadNativeWord(data,(uint16_t)(0x59BB+house*sizeof(uint16_t)));
-        if (!ImportInitialString(data,textOffset,travelHouseSearchNames[house],sizeof(travelHouseSearchNames[house]))) return false;
-    }
-    travelHouseBrowserMenu.records[TRAVEL_HOUSE_COUNT].text=travelHouseBrowserLabels[TRAVEL_HOUSE_COUNT+1].text;
-    travelHouseBrowserMenu.records[TRAVEL_HOUSE_COUNT].textColour=&travelHouseBrowserLabels[TRAVEL_HOUSE_COUNT+1].display.colour;
-    ImportTravelMenu(data,0x5809,&travelHousePlanetMenu);
-    for (uint16_t row=0;row<TRAVEL_PLANET_ROWS_PER_HOUSE;++row)
-    {
-        travelHousePlanetMenu.records[row].text=travelHousePlanetRows[row].text;
-        travelHousePlanetMenu.records[row].textColour=&travelHousePlanetRows[row].display.colour;
-    }
-    travelHousePlanetMenu.records[TRAVEL_PLANET_ROWS_PER_HOUSE].text=travelHousePlanetCancelLabel.text;
-    travelHousePlanetMenu.records[TRAVEL_PLANET_ROWS_PER_HOUSE].textColour=&travelHousePlanetCancelLabel.display.colour;
-    ImportTravelMenu(data,0x5B8C,&travelMapMenu);
-    /* DS:5C4E is one buffer: 5FEF copies the destination name into it, the
-     * first header caption draws it and record 0 highlights it. */
-    travelDestinationHeaderLabels[0].display.text=travelDestinationName;
-    travelMapMenu.records[0].text=travelDestinationName;
-    travelMapMenu.records[0].textColour=&travelDestinationHeaderLabels[0].display.colour;
-    travelMapMenu.records[1].text=travelCostLabel.text;
-    travelMapMenu.records[1].textColour=&travelCostLabel.display.colour;
-    travelMapMenu.records[2].text=travelBrowseLabel.text;
-    travelMapMenu.records[2].textColour=&travelBrowseLabel.display.colour;
-    travelMapMenu.records[3].text=travelConfirmLabel.text;
-    travelMapMenu.records[3].textColour=&travelConfirmLabel.display.colour;
-    if (!ImportInitialString(data,0x5B83,travelPopulationSuffix,sizeof(travelPopulationSuffix))) return false;
-    const uint16_t landscapeLabels[TRAVEL_LANDSCAPE_LABEL_COUNT]={0x5CA6,0x5CAD,0x5CB6};
-    for (uint16_t label=0;label<TRAVEL_LANDSCAPE_LABEL_COUNT;++label)
-        if (!ImportInitialString(data,landscapeLabels[label],travelLandscapeLabels[label],sizeof(travelLandscapeLabels[label]))) return false;
-    return true;
-}
 /* Native UI directories become typed references. Persistent pilot tables
  * remain parallel arrays; these objects do not invent a packed pilot record. */
 MwPanelDescriptor companyMenuPanel,commanderProfilePanel,crewLabelsPanel,barMenuPanel,recruitInterviewPanel;
@@ -593,1218 +474,18 @@ const char *pilotDialogue[CAMPAIGN_PILOT_ID_COUNT];
 static MwUiRecord companyRecords[3],crewRecords[5],barRecords[3],recruitInterviewRecords[2];
 /*0960 reads FF-link probes before rejecting the link. Options and restore
  * now own the mutable bytes also probed by Bar and recruitment. */
-static uint8_t companyNavigationPadding;
+static const uint8_t companyNavigationPadding = 0; /* 3020 */
 MwUiMenu companyMenu={companyRecords,3,&companyNavigationPadding};
 MwUiMenu crewMenu={crewRecords,5,&rearmConfirmationRecords[1].textRecord};
 MwUiMenu barMenu={barRecords,3,NULL};
 MwUiMenu recruitInterviewMenu={recruitInterviewRecords,2,NULL,&saveListRows[4].display.x,0};
-static bool ImportPilotUiData(const uint8_t *data);
-static bool ImportReserveAmmoUiData(const uint8_t *data);
-static bool ImportContractData(const uint8_t *data);
-bool MwImportCampaignInitialData(const uint8_t *data, size_t byteCount)
-{
-    if (!data || byteCount<NATIVE_SEGMENT_BYTE_COUNT) return false; /* Transient file image, not live storage. */
-    MwInitializeCampaignStartup();
-    MwInitializeCampaignEconomy();
-    memcpy(darkWingVictoryText,data+0x1A37,sizeof(darkWingVictoryText));
-    memcpy(afterActionCrewHeading,data+0x11DF,sizeof(afterActionCrewHeading));
-    memcpy(afterActionMechHeading,data+0x11EC,sizeof(afterActionMechHeading));
-    memcpy(afterActionSalvageHeading,data+0x11F9,sizeof(afterActionSalvageHeading));
-    memcpy(afterActionPaymentHeading,data+0x1202,sizeof(afterActionPaymentHeading));
-    memcpy(afterActionPercentSuffix,data+0x120B,sizeof(afterActionPercentSuffix));
-    memcpy(afterActionPilotStatusText,data+0x120D,sizeof(afterActionPilotStatusText));
-    memcpy(deploymentUneventfulText,data+0x140D,sizeof(deploymentUneventfulText));
-    memcpy(afterActionKuritaFailure,data+0x149B,sizeof(afterActionKuritaFailure));
-    memcpy(afterActionLiaoFailure,data+0x1528,sizeof(afterActionLiaoFailure));
-    memcpy(afterActionGeneralFailure,data+0x159B,sizeof(afterActionGeneralFailure));
-    memcpy(afterActionKuritaSuccess,data+0x1674,sizeof(afterActionKuritaSuccess));
-    memcpy(afterActionLiaoSuccess,data+0x16D6,sizeof(afterActionLiaoSuccess));
-    memcpy(afterActionGeneralSuccess,data+0x1742,sizeof(afterActionGeneralSuccess));
-    memcpy(settlementSupplyDeductionText,data+0x178C,sizeof(settlementSupplyDeductionText));
-    memcpy(settlementPerformanceDeductionText,data+0x1834,sizeof(settlementPerformanceDeductionText));
-    memcpy(settlementTransportDeductionText,data+0x18E0,sizeof(settlementTransportDeductionText));
-    memcpy(settlementNoPaymentText,data+0x19A2,sizeof(settlementNoPaymentText));
-    memcpy(darkWingAttackFailedText,data+0x1BBC,sizeof(darkWingAttackFailedText));
-    memcpy(&hubFirstNavigationProbe,data+0x1E75,sizeof(hubFirstNavigationProbe));
-    memcpy(&hubSecondNavigationProbe,data+0x1EC9,sizeof(hubSecondNavigationProbe));
-    memcpy(&hubThirdNavigationProbe,data+0x1EF3,sizeof(hubThirdNavigationProbe));
-    ImportInitialWords(data,0x5EB3,(uint16_t *)notificationTextInsetX,sizeof(notificationTextInsetX)/sizeof(uint16_t));
-    ImportInitialWords(data,0x5EBB,(uint16_t *)notificationTextInsetY,sizeof(notificationTextInsetY)/sizeof(uint16_t));
-    ImportInitialWords(data,0x5EC3,(uint16_t *)notificationColumns,sizeof(notificationColumns)/sizeof(uint16_t));
-    ImportInitialWords(data,0x5ECB,(uint16_t *)notificationRows,sizeof(notificationRows)/sizeof(uint16_t));
-    ImportInitialWords(data,0x5ED3,(uint16_t *)notificationTextOffsets,sizeof(notificationTextOffsets)/sizeof(uint16_t));
-    memcpy(notificationTextStorage,data+0x5EDB,sizeof(notificationTextStorage));
-    memcpy(&numericLeadingDigitSeen,data+0xA136,sizeof(numericLeadingDigitSeen));
-    memcpy(&numericGroupingEnabled,data+0xA137,sizeof(numericGroupingEnabled));
-    memcpy(numericDecimalDigits,data+0xA138,sizeof(numericDecimalDigits));
-    numericRemainderHigh=MwReadNativeWord(data,0xA142);
-    numericRemainderLow=MwReadNativeWord(data,0xA144);
-    memcpy(&numericSuppressLeadingZeros,data+0xA146,sizeof(numericSuppressLeadingZeros));
-    memcpy(&numericNegativeSign,data+0xA149,sizeof(numericNegativeSign));
-    numericFieldDigitCount=MwReadNativeWord(data,0xA147);
-    numericCursorX=MwReadNativeWord(data,0xA14A);
-    numericCursorY=MwReadNativeWord(data,0xA14C);
-    memcpy(&numericBackgroundColour,data+0xA14E,sizeof(numericBackgroundColour));
-    memcpy(&numericForegroundColour,data+0xA14F,sizeof(numericForegroundColour));
-    hiredTransportReverseTerminator=MwReadNativeWord(data,0x5AE8);
-    ImportInitialWords(data,0x5AEA,(uint16_t *)hiredTransportFrames,sizeof(hiredTransportFrames)/sizeof(uint16_t));
-    ImportInitialWords(data,0x5B2E,(uint16_t *)dropShipTravelFrames,sizeof(dropShipTravelFrames)/sizeof(uint16_t));
-    memcpy(travelDestinationName,data+0x5C4E,sizeof(travelDestinationName));
-    memcpy(travelPopulationSuffix,data+0x5B83,sizeof(travelPopulationSuffix));
-    memcpy(travelLandscapeLabels,data+0x5CA6,sizeof(travelLandscapeLabels));
-    memcpy(travelInsufficientFundsText,data+0x5B5A,sizeof(travelInsufficientFundsText));
-    memcpy(mechNonfunctionalTextBytes,data+0x2B55,sizeof(mechNonfunctionalTextBytes));
-    ImportInitialWords(data,0x2B83,(uint16_t *)unitDetailPictureXOffsets,sizeof(unitDetailPictureXOffsets)/sizeof(uint16_t));
-    ImportInitialWords(data,0x2B99,(uint16_t *)unitDetailPictureYOrigins,sizeof(unitDetailPictureYOrigins)/sizeof(uint16_t));
-    mechServiceNextAnimationTick=MwReadNativeWord(data,0x3189);
-    mechServiceAnimationByteOffset=MwReadNativeWord(data,0x318B);
-    ImportInitialWords(data,0x31F2,(uint16_t *)repairTitleLeadingSpacesByKind,sizeof(repairTitleLeadingSpacesByKind)/sizeof(uint16_t));
-    memcpy(repairNoJumpJetsTextBytes,data+0x36A0,sizeof(repairNoJumpJetsTextBytes));
-    memcpy(repairJumpJetCountTemplateBytes,data+0x36A5,sizeof(repairJumpJetCountTemplateBytes));
-    mechDiagramUnitKind=MwReadNativeWord(data,0x3CCC);
-    ImportInitialWords(data,0x3CD2,(uint16_t *)bodyDamageTierFillColours,sizeof(bodyDamageTierFillColours)/sizeof(uint16_t));
-    memcpy(unassignedMechWarriorText,data+0x3024,sizeof(unassignedMechWarriorText));
-    memcpy(ownedListDoneText,data+0x302F,sizeof(ownedListDoneText));
-    memcpy(cannotAffordRepairText,data+0x2BB0,sizeof(cannotAffordRepairText));
-    memcpy(noRepairWorkText,data+0x2BE7,sizeof(noRepairWorkText));
-    memcpy(repairCompleteText,data+0x2C01,sizeof(repairCompleteText));
-    memcpy(repairIncompleteText,data+0x2C21,sizeof(repairIncompleteText));
-    memcpy(repairFailedText,data+0x3CB5,sizeof(repairFailedText));
-    hubSelectedRecordIndex=MwReadNativeWord(data,0x1080);
-    memcpy(ammoBayFullText,data+0x315B,sizeof(ammoBayFullText));
-    memcpy(noMarketMechsText,data+0x31BB,sizeof(noMarketMechsText));
-    memcpy(dealerPurchaseLimitText,data+0x258A,sizeof(dealerPurchaseLimitText));
-    memcpy(purchaseInsufficientFundsText,data+0x4330,sizeof(purchaseInsufficientFundsText));
-    memcpy(ownedMechCapacityText,data+0x4347,sizeof(ownedMechCapacityText));
-    memcpy(marketListDoneText,data+0x3049,sizeof(marketListDoneText));
-    ImportInitialWords(data,0x318D,(uint16_t *)mechComplexAnimationFrames,sizeof(mechComplexAnimationFrames)/sizeof(uint16_t));
-    copyProtectionSelection=MwReadNativeWord(data,0x1F1A);
-    ImportInitialWords(data,0x1FA1,(uint16_t *)copyProtectionPictureIndices,sizeof(copyProtectionPictureIndices)/sizeof(uint16_t));
-    memcpy(copyProtectionPrompt,data+0x1F1C,sizeof(copyProtectionPrompt));
-    memcpy(copyProtectionAcceptedText,data+0x2153,sizeof(copyProtectionAcceptedText));
-    campaignEventClass=MwReadNativeWord(data,0x5E62);
-    currentEventId=MwReadNativeWord(data,0x5E64);
-    dispatchedEventCount=MwReadNativeWord(data,0x5E68);
-    memcpy(&eventConditionResult,data+0x5E70,sizeof(eventConditionResult));
-    memcpy(&eventCombineWithAnd,data+0x5E71,sizeof(eventCombineWithAnd));
-    eventScheduledMonthScratch=MwReadNativeWord(data,0x5E72);
-    eventExpirySubmonthScratch=MwReadNativeWord(data,0x5E74);
-    eventScheduledYearScratch=MwReadNativeWord(data,0x5E76);
-    memcpy(&planetArrivalEventsPending,data+0x1082,sizeof(planetArrivalEventsPending));
-    memcpy(&campaignRestartPending,data+0x5EB2,sizeof(campaignRestartPending));
-    memcpy(&eventChoiceCount,data+0x5CEC,sizeof(eventChoiceCount));
-    memcpy(&eventTextRowCount,data+0x5CED,sizeof(eventTextRowCount));
-    eventChoiceSavedFontIndex=MwReadNativeWord(data,0x5E66);
-    companyMenuSelectedRow=MwReadNativeWord(data,0x21CC);
-    barMenuSelectedRow=MwReadNativeWord(data,0x8FF4);
-    optionsMenuSelection=MwReadNativeWord(data,0x9D50);
-    for (uint16_t question=0;question<COPY_PROTECTION_QUESTION_COUNT;++question)
-    {
-        if (!ImportInitialString(data,MwReadNativeWord(data,(uint16_t)(0x0F8F+question*2)),copyProtectionCallsigns[question],COPY_PROTECTION_TEXT_CAPACITY)
-            || !ImportInitialString(data,MwReadNativeWord(data,(uint16_t)(0x163A+question*2)),copyProtectionAnswers[question],COPY_PROTECTION_TEXT_CAPACITY)) return false;
-    }
-    uint16_t narrationOffset=0x129C;
-    for (uint16_t line=0;line<10;++line)
-    {
-        if (!ImportInitialString(data,narrationOffset,introNarrationLines[line],sizeof(introNarrationLines[line]))) return false;
-        narrationOffset+=(uint16_t)(strlen(introNarrationLines[line])+1);
-    }
-    introFirstLeftText.x=MwReadNativeWord(data,0x1C33);introFirstLeftText.y=MwReadNativeWord(data,0x1C35);
-    if (!ImportInitialString(data,0x1C37,introFirstLeftText.text,sizeof(introFirstLeftText.text))) return false;
-    introFirstRightText.x=MwReadNativeWord(data,0x1C57);introFirstRightText.y=MwReadNativeWord(data,0x1C59);
-    if (!ImportInitialString(data,0x1C5B,introFirstRightText.text,sizeof(introFirstRightText.text))) return false;
-    introSecondLeftText.x=MwReadNativeWord(data,0x1C80);introSecondLeftText.y=MwReadNativeWord(data,0x1C82);
-    if (!ImportInitialString(data,0x1C84,introSecondLeftText.text,sizeof(introSecondLeftText.text))) return false;
-    introSecondRightText.x=MwReadNativeWord(data,0x1CA9);introSecondRightText.y=MwReadNativeWord(data,0x1CAB);
-    if (!ImportInitialString(data,0x1CAD,introSecondRightText.text,sizeof(introSecondRightText.text))) return false;
-    introThirdLeftText.x=MwReadNativeWord(data,0x1CCF);introThirdLeftText.y=MwReadNativeWord(data,0x1CD1);
-    if (!ImportInitialString(data,0x1CD3,introThirdLeftText.text,sizeof(introThirdLeftText.text))) return false;
-    introThirdRightText.x=MwReadNativeWord(data,0x1D1F);introThirdRightText.y=MwReadNativeWord(data,0x1D21);
-    if (!ImportInitialString(data,0x1D23,introThirdRightText.text,sizeof(introThirdRightText.text))) return false;
-    introFourthLeftText.x=MwReadNativeWord(data,0x1D53);introFourthLeftText.y=MwReadNativeWord(data,0x1D55);
-    if (!ImportInitialString(data,0x1D57,introFourthLeftText.text,sizeof(introFourthLeftText.text))) return false;
-    introFourthRightText.x=MwReadNativeWord(data,0x1D6F);introFourthRightText.y=MwReadNativeWord(data,0x1D71);
-    if (!ImportInitialString(data,0x1D73,introFourthRightText.text,sizeof(introFourthRightText.text))) return false;
-    introFifthLeftText.x=MwReadNativeWord(data,0x1D8E);introFifthLeftText.y=MwReadNativeWord(data,0x1D90);
-    if (!ImportInitialString(data,0x1D92,introFifthLeftText.text,sizeof(introFifthLeftText.text))) return false;
-    introFifthRightText.x=MwReadNativeWord(data,0x1DD8);introFifthRightText.y=MwReadNativeWord(data,0x1DDA);
-    if (!ImportInitialString(data,0x1DDC,introFifthRightText.text,sizeof(introFifthRightText.text))) return false;
-    introSixthLeftText.x=MwReadNativeWord(data,0x1DF7);introSixthLeftText.y=MwReadNativeWord(data,0x1DF9);
-    if (!ImportInitialString(data,0x1DFB,introSixthLeftText.text,sizeof(introSixthLeftText.text))) return false;
-    introSixthRightText.x=MwReadNativeWord(data,0x1E18);introSixthRightText.y=MwReadNativeWord(data,0x1E1A);
-    if (!ImportInitialString(data,0x1E1C,introSixthRightText.text,sizeof(introSixthRightText.text))) return false;
-    introSeventhLeftText.x=MwReadNativeWord(data,0x1E40);introSeventhLeftText.y=MwReadNativeWord(data,0x1E42);
-    if (!ImportInitialString(data,0x1E44,introSeventhLeftText.text,sizeof(introSeventhLeftText.text))) return false;
-    introSeventhRightText.x=MwReadNativeWord(data,0x1EB8);introSeventhRightText.y=MwReadNativeWord(data,0x1EBA);
-    if (!ImportInitialString(data,0x1EBC,introSeventhRightText.text,sizeof(introSeventhRightText.text))) return false;
-    for (uint16_t kind=0;kind<CAMPAIGN_MECH_KIND_COUNT;++kind)
-    {
-        uint16_t layout=MwReadNativeWord(data,(uint16_t)(0x3CDA+kind*2));
-        if (layout && (layout<0x3CEE || layout>=0x3F6E || (layout-0x3CEE)%0x50)) return false;
-        mechBodyDiagramLayoutsByKind[kind]=layout?&mechBodyDiagramLayouts[(layout-0x3CEE)/0x50]:NULL;
-        uint16_t labelOffset=MwReadNativeWord(data,(uint16_t)(0x36AE +kind*2)),label=0;
-        while (data[labelOffset]!=0xFF && label<CAMPAIGN_WEAPON_SLOTS+1)
-        {
-            if (!ImportInitialString(data,labelOffset,repairWeaponLabelStorage[kind][label],0x0F)) return false;
-            repairWeaponLabels[kind][label]=repairWeaponLabelStorage[kind][label];
-            labelOffset+=(uint16_t)(strlen(repairWeaponLabels[kind][label])+1);++label;
-        }
-        repairWeaponLabels[kind][label]=NULL;
-    }
-    if (!ImportReserveAmmoUiData(data)) return false;
-    ImportInitialText(data,0x55EC,&positionedText.display,positionedText.text,18);
-    if (!ImportInitialString(data,0x46A2,marketWeaponHeading.text,sizeof(marketWeaponHeading.text))) return false;
-    ImportInitialText(data,0x469D,&marketWeaponHeading.display,marketWeaponHeading.text,0);
-    if (!ImportInitialString(data,0x312B,rearmConfirmationLabels[0].text,sizeof(rearmConfirmationLabels[0].text))) return false;
-    ImportInitialText(data,0x3126,&rearmConfirmationLabels[0].display,rearmConfirmationLabels[0].text,0);
-    if (!ImportInitialString(data,0x3148,rearmConfirmationLabels[1].text,sizeof(rearmConfirmationLabels[1].text))) return false;
-    ImportInitialText(data,0x3143,&rearmConfirmationLabels[1].display,rearmConfirmationLabels[1].text,0);
-    if (!ImportInitialString(data,0x3154,rearmConfirmationLabels[2].text,sizeof(rearmConfirmationLabels[2].text))) return false;
-    ImportInitialText(data,0x314F,&rearmConfirmationLabels[2].display,rearmConfirmationLabels[2].text,0);
-    if (!ImportInitialString(data,0x3090,saleConfirmationLabels[0].text,sizeof(saleConfirmationLabels[0].text))) return false;
-    ImportInitialText(data,0x308B,&saleConfirmationLabels[0].display,saleConfirmationLabels[0].text,0);
-    if (!ImportInitialString(data,0x30DD,saleConfirmationLabels[1].text,sizeof(saleConfirmationLabels[1].text))) return false;
-    ImportInitialText(data,0x30D8,&saleConfirmationLabels[1].display,saleConfirmationLabels[1].text,0);
-    if (!ImportInitialString(data,0x30E9,saleConfirmationLabels[2].text,sizeof(saleConfirmationLabels[2].text))) return false;
-    ImportInitialText(data,0x30E4,&saleConfirmationLabels[2].display,saleConfirmationLabels[2].text,0);
-    if (!ImportInitialString(data,0x2922,marketListHeading.text,sizeof(marketListHeading.text))) return false;
-    ImportInitialText(data,0x291D,&marketListHeading.display,marketListHeading.text,0);
-    if (!ImportInitialString(data,0x439B,marketMechStatusLabels[0].text,sizeof(marketMechStatusLabels[0].text))) return false;
-    ImportInitialText(data,0x4396,&marketMechStatusLabels[0].display,marketMechStatusLabels[0].text,0);
-    if (!ImportInitialString(data,0x441D,marketMechStatusLabels[1].text,sizeof(marketMechStatusLabels[1].text))) return false;
-    ImportInitialText(data,0x4418,&marketMechStatusLabels[1].display,marketMechStatusLabels[1].text,0);
-    if (!ImportInitialString(data,0x4426,marketMechStatusLabels[2].text,sizeof(marketMechStatusLabels[2].text))) return false;
-    ImportInitialText(data,0x4421,&marketMechStatusLabels[2].display,marketMechStatusLabels[2].text,0);
-    if (!ImportInitialString(data,0x4439,marketMechStatusLabels[3].text,sizeof(marketMechStatusLabels[3].text))) return false;
-    ImportInitialText(data,0x4434,&marketMechStatusLabels[3].display,marketMechStatusLabels[3].text,0);
-    if (!ImportInitialString(data,0x4459,marketDropShipStatusLabels[0].text,sizeof(marketDropShipStatusLabels[0].text))) return false;
-    ImportInitialText(data,0x4454,&marketDropShipStatusLabels[0].display,marketDropShipStatusLabels[0].text,0);
-    if (!ImportInitialString(data,0x449B,marketDropShipStatusLabels[1].text,sizeof(marketDropShipStatusLabels[1].text))) return false;
-    ImportInitialText(data,0x4496,&marketDropShipStatusLabels[1].display,marketDropShipStatusLabels[1].text,0);
-    if (!ImportInitialString(data,0x44A4,marketDropShipStatusLabels[2].text,sizeof(marketDropShipStatusLabels[2].text))) return false;
-    ImportInitialText(data,0x449F,&marketDropShipStatusLabels[2].display,marketDropShipStatusLabels[2].text,0);
-    if (!ImportInitialString(data,0x25E4,mechComplexLabels[0].text,sizeof(mechComplexLabels[0].text))) return false;
-    ImportInitialText(data,0x25DF,&mechComplexLabels[0].display,mechComplexLabels[0].text,0);
-    if (!ImportInitialString(data,0x25F6,mechComplexLabels[1].text,sizeof(mechComplexLabels[1].text))) return false;
-    ImportInitialText(data,0x25F1,&mechComplexLabels[1].display,mechComplexLabels[1].text,0);
-    if (!ImportInitialString(data,0x2608,mechComplexLabels[2].text,sizeof(mechComplexLabels[2].text))) return false;
-    ImportInitialText(data,0x2603,&mechComplexLabels[2].display,mechComplexLabels[2].text,0);
-    if (!ImportInitialString(data,0x2619,mechComplexLabels[3].text,sizeof(mechComplexLabels[3].text))) return false;
-    ImportInitialText(data,0x2614,&mechComplexLabels[3].display,mechComplexLabels[3].text,0);
-    if (!ImportInitialString(data,0x2629,mechComplexLabels[4].text,sizeof(mechComplexLabels[4].text))) return false;
-    ImportInitialText(data,0x2624,&mechComplexLabels[4].display,mechComplexLabels[4].text,0);
-    if (!ImportInitialString(data,0x4536,marketComponentTitle.text,sizeof(marketComponentTitle.text))) return false;
-    ImportInitialText(data,0x4531,&marketComponentTitle.display,marketComponentTitle.text,0);
-    ImportInitialText(data,0x4685,&marketBodyCondition.display,marketBodyCondition.caption.text,19);
-    if (!ImportInitialString(data,0x47F5,marketComponentDone.text,sizeof(marketComponentDone.text))) return false;
-    ImportInitialText(data,0x47F0,&marketComponentDone.display,marketComponentDone.text,0);
-    ImportInitialText(data,0x2931,&marketUnitListRows[0].display,marketUnitListRows[0].text,13);
-    ImportInitialText(data,0x2943,&marketUnitListRows[1].display,marketUnitListRows[1].text,13);
-    ImportInitialText(data,0x2955,&marketUnitListRows[2].display,marketUnitListRows[2].text,13);
-    ImportInitialText(data,0x2967,&marketUnitListRows[3].display,marketUnitListRows[3].text,13);
-    ImportInitialText(data,0x2979,&marketUnitListRows[4].display,marketUnitListRows[4].text,13);
-    ImportInitialText(data,0x298B,&marketUnitListRows[5].display,marketUnitListRows[5].text,13);
-    ImportInitialText(data,0x299D,&marketUnitListRows[6].display,marketUnitListRows[6].text,13);
-    ImportInitialText(data,0x29AF,&marketUnitListRows[7].display,marketUnitListRows[7].text,13);
-    ImportInitialText(data,0x29C1,&marketUnitListRows[8].display,marketUnitListRows[8].text,13);
-    ImportInitialText(data,0x29D3,&marketUnitListRows[9].display,marketUnitListRows[9].text,13);
-    ImportInitialText(data,0x29E5,&marketUnitListRows[10].display,marketUnitListRows[10].text,13);
-    ImportInitialText(data,0x29F7,&marketUnitListRows[11].display,marketUnitListRows[11].text,13);
-    ImportInitialText(data,0x2A09,&marketUnitListRows[12].display,marketUnitListRows[12].text,13);
-    ImportInitialText(data,0x454F,&marketSystemConditionRows[0].display,marketSystemConditionRows[0].caption.text,26);
-    ImportInitialText(data,0x46BA,&marketWeaponConditionRows[0].display,marketWeaponConditionRows[0].caption.text,26);
-    ImportInitialText(data,0x456E,&marketSystemConditionRows[1].display,marketSystemConditionRows[1].caption.text,26);
-    ImportInitialText(data,0x46D9,&marketWeaponConditionRows[1].display,marketWeaponConditionRows[1].caption.text,26);
-    ImportInitialText(data,0x458D,&marketSystemConditionRows[2].display,marketSystemConditionRows[2].caption.text,26);
-    ImportInitialText(data,0x46F8,&marketWeaponConditionRows[2].display,marketWeaponConditionRows[2].caption.text,26);
-    ImportInitialText(data,0x45AC,&marketSystemConditionRows[3].display,marketSystemConditionRows[3].caption.text,26);
-    ImportInitialText(data,0x4717,&marketWeaponConditionRows[3].display,marketWeaponConditionRows[3].caption.text,26);
-    ImportInitialText(data,0x45CB,&marketSystemConditionRows[4].display,marketSystemConditionRows[4].caption.text,26);
-    ImportInitialText(data,0x4736,&marketWeaponConditionRows[4].display,marketWeaponConditionRows[4].caption.text,26);
-    ImportInitialText(data,0x45EA,&marketSystemConditionRows[5].display,marketSystemConditionRows[5].caption.text,26);
-    ImportInitialText(data,0x4755,&marketWeaponConditionRows[5].display,marketWeaponConditionRows[5].caption.text,26);
-    ImportInitialText(data,0x4609,&marketSystemConditionRows[6].display,marketSystemConditionRows[6].caption.text,26);
-    ImportInitialText(data,0x4774,&marketWeaponConditionRows[6].display,marketWeaponConditionRows[6].caption.text,26);
-    ImportInitialText(data,0x4628,&marketSystemConditionRows[7].display,marketSystemConditionRows[7].caption.text,26);
-    ImportInitialText(data,0x4793,&marketWeaponConditionRows[7].display,marketWeaponConditionRows[7].caption.text,26);
-    ImportInitialText(data,0x4647,&marketSystemConditionRows[8].display,marketSystemConditionRows[8].caption.text,26);
-    ImportInitialText(data,0x47B2,&marketWeaponConditionRows[8].display,marketWeaponConditionRows[8].caption.text,26);
-    ImportInitialText(data,0x4666,&marketSystemConditionRows[9].display,marketSystemConditionRows[9].caption.text,26);
-    ImportInitialText(data,0x47D1,&marketWeaponConditionRows[9].display,marketWeaponConditionRows[9].caption.text,26);
-    ImportInitialText(data,0x2696,&ownedUnitListHeading.display,ownedUnitListHeading.text,26);
-    ImportInitialText(data,0x3254,&repairTitle.display,repairTitle.text,25);
-    ImportInitialText(data,0x33A8,&repairBodyCondition.display,repairBodyCondition.caption.text,19);
-    ImportInitialText(data,0x33C0,&repairFooter.display,repairFooter.text,62);
-    ImportInitialText(data,0x26B5,&ownedUnitListRows[0].display,ownedUnitListRows[0].caption.text,25);
-    ImportInitialText(data,0x26D3,&ownedUnitListRows[1].display,ownedUnitListRows[1].caption.text,25);
-    ImportInitialText(data,0x26F1,&ownedUnitListRows[2].display,ownedUnitListRows[2].caption.text,25);
-    ImportInitialText(data,0x270F,&ownedUnitListRows[3].display,ownedUnitListRows[3].caption.text,25);
-    ImportInitialText(data,0x272D,&ownedUnitListRows[4].display,ownedUnitListRows[4].caption.text,25);
-    ImportInitialText(data,0x274B,&ownedUnitListRows[5].display,ownedUnitListRows[5].caption.text,25);
-    ImportInitialText(data,0x2769,&ownedUnitListRows[6].display,ownedUnitListRows[6].caption.text,25);
-    ImportInitialText(data,0x2787,&ownedUnitListRows[7].display,ownedUnitListRows[7].caption.text,25);
-    ImportInitialText(data,0x27A5,&ownedUnitListRows[8].display,ownedUnitListRows[8].caption.text,25);
-    ImportInitialText(data,0x27C3,&ownedUnitListRows[9].display,ownedUnitListRows[9].caption.text,25);
-    ImportInitialText(data,0x27E1,&ownedUnitListRows[10].display,ownedUnitListRows[10].caption.text,25);
-    ImportInitialText(data,0x27FF,&ownedUnitListRows[11].display,ownedUnitListRows[11].caption.text,25);
-    ImportInitialText(data,0x281D,&ownedUnitListRows[12].display,ownedUnitListRows[12].caption.text,25);
-    ImportInitialText(data,0x3272,&repairSystemConditionRows[0].display,repairSystemConditionRows[0].caption.text,26);
-    ImportInitialText(data,0x3291,&repairSystemConditionRows[1].display,repairSystemConditionRows[1].caption.text,26);
-    ImportInitialText(data,0x32B0,&repairSystemConditionRows[2].display,repairSystemConditionRows[2].caption.text,26);
-    ImportInitialText(data,0x32CF,&repairSystemConditionRows[3].display,repairSystemConditionRows[3].caption.text,26);
-    ImportInitialText(data,0x32EE,&repairSystemConditionRows[4].display,repairSystemConditionRows[4].caption.text,26);
-    ImportInitialText(data,0x330D,&repairSystemConditionRows[5].display,repairSystemConditionRows[5].caption.text,26);
-    ImportInitialText(data,0x332C,&repairSystemConditionRows[6].display,repairSystemConditionRows[6].caption.text,26);
-    ImportInitialText(data,0x334B,&repairSystemConditionRows[7].display,repairSystemConditionRows[7].caption.text,26);
-    ImportInitialText(data,0x336A,&repairSystemConditionRows[8].display,repairSystemConditionRows[8].caption.text,26);
-    ImportInitialText(data,0x3389,&repairSystemConditionRows[9].display,repairSystemConditionRows[9].caption.text,26);
-    ImportInitialText(data,0x3403,&repairWeaponConditionRows[0].display,repairWeaponConditionRows[0].caption.text,26);
-    ImportInitialText(data,0x3422,&repairWeaponConditionRows[1].display,repairWeaponConditionRows[1].caption.text,26);
-    ImportInitialText(data,0x3441,&repairWeaponConditionRows[2].display,repairWeaponConditionRows[2].caption.text,26);
-    ImportInitialText(data,0x3460,&repairWeaponConditionRows[3].display,repairWeaponConditionRows[3].caption.text,26);
-    ImportInitialText(data,0x347F,&repairWeaponConditionRows[4].display,repairWeaponConditionRows[4].caption.text,26);
-    ImportInitialText(data,0x349E,&repairWeaponConditionRows[5].display,repairWeaponConditionRows[5].caption.text,26);
-    ImportInitialText(data,0x34BD,&repairWeaponConditionRows[6].display,repairWeaponConditionRows[6].caption.text,26);
-    ImportInitialText(data,0x34DC,&repairWeaponConditionRows[7].display,repairWeaponConditionRows[7].caption.text,26);
-    ImportInitialText(data,0x34FB,&repairWeaponConditionRows[8].display,repairWeaponConditionRows[8].caption.text,26);
-    ImportInitialText(data,0x351A,&repairWeaponConditionRows[9].display,repairWeaponConditionRows[9].caption.text,26);
-    ImportInitialText(data,0x3539,&repairWeaponConditionRows[10].display,repairWeaponConditionRows[10].caption.text,26);
-    ImportInitialText(data,0x2C5B,&mechStatusLabels[0].display,mechStatusLabels[0].text,106);
-    ImportInitialText(data,0x2CCA,&mechStatusLabels[1].display,mechStatusLabels[1].text,7);
-    ImportInitialText(data,0x2CD6,&mechStatusLabels[2].display,mechStatusLabels[2].text,11);
-    ImportInitialText(data,0x2CE6,&mechStatusLabels[3].display,mechStatusLabels[3].text,7);
-    ImportInitialText(data,0x2CF2,&mechStatusLabels[4].display,mechStatusLabels[4].text,5);
-    ImportInitialText(data,0x2CFC,&mechStatusLabels[5].display,mechStatusLabels[5].text,5);
-    ImportInitialText(data,0x2D1C,&dropShipStatusLabels[0].display,dropShipStatusLabels[0].text,30);
-    ImportInitialText(data,0x2D3F,&dropShipStatusLabels[1].display,dropShipStatusLabels[1].text,5);
-    ImportInitialText(data,0x2D49,&dropShipStatusLabels[2].display,dropShipStatusLabels[2].text,5);
-    rearmConfirmationPanel.x=MwReadNativeWord(data,0x3110);
-    rearmConfirmationPanel.y=MwReadNativeWord(data,0x3112);
-    rearmConfirmationPanel.width=MwReadNativeWord(data,0x3114);
-    rearmConfirmationPanel.bottomInset=MwReadNativeWord(data,0x3116);
-    rearmConfirmationPanel.lineCount=MwReadNativeWord(data,0x3118);
-    rearmConfirmationPanel.borderEnabled=MwReadNativeWord(data,0x311A);
-    rearmConfirmationPanel.lineSpacing=MwReadNativeWord(data,0x311C);
-    rearmConfirmationPanel.background=MwReadNativeWord(data,0x311E);
-    if (MwReadNativeWord(data,0x3120)!=0x3126) return false;
-    rearmConfirmationPanel.lines[0]=&rearmConfirmationLabels[0].display;
-    if (MwReadNativeWord(data,0x3122)!=0x3143) return false;
-    rearmConfirmationPanel.lines[1]=&rearmConfirmationLabels[1].display;
-    if (MwReadNativeWord(data,0x3124)!=0x314F) return false;
-    rearmConfirmationPanel.lines[2]=&rearmConfirmationLabels[2].display;
-    saleConfirmationPanel.x=MwReadNativeWord(data,0x3075);
-    saleConfirmationPanel.y=MwReadNativeWord(data,0x3077);
-    saleConfirmationPanel.width=MwReadNativeWord(data,0x3079);
-    saleConfirmationPanel.bottomInset=MwReadNativeWord(data,0x307B);
-    saleConfirmationPanel.lineCount=MwReadNativeWord(data,0x307D);
-    saleConfirmationPanel.borderEnabled=MwReadNativeWord(data,0x307F);
-    saleConfirmationPanel.lineSpacing=MwReadNativeWord(data,0x3081);
-    saleConfirmationPanel.background=MwReadNativeWord(data,0x3083);
-    if (MwReadNativeWord(data,0x3085)!=0x308B) return false;
-    saleConfirmationPanel.lines[0]=&saleConfirmationLabels[0].display;
-    if (MwReadNativeWord(data,0x3087)!=0x30D8) return false;
-    saleConfirmationPanel.lines[1]=&saleConfirmationLabels[1].display;
-    if (MwReadNativeWord(data,0x3089)!=0x30E4) return false;
-    saleConfirmationPanel.lines[2]=&saleConfirmationLabels[2].display;
-    marketUnitListPanel.x=MwReadNativeWord(data,0x28F1);
-    marketUnitListPanel.y=MwReadNativeWord(data,0x28F3);
-    marketUnitListPanel.width=MwReadNativeWord(data,0x28F5);
-    marketUnitListPanel.bottomInset=MwReadNativeWord(data,0x28F7);
-    marketUnitListPanel.lineCount=MwReadNativeWord(data,0x28F9);
-    marketUnitListPanel.borderEnabled=MwReadNativeWord(data,0x28FB);
-    marketUnitListPanel.lineSpacing=MwReadNativeWord(data,0x28FD);
-    marketUnitListPanel.background=MwReadNativeWord(data,0x28FF);
-    if (MwReadNativeWord(data,0x2901)!=0x291D) return false;
-    marketUnitListPanel.lines[0]=&marketListHeading.display;
-    if (MwReadNativeWord(data,0x2903)!=0x2931) return false;
-    marketUnitListPanel.lines[1]=&marketUnitListRows[0].display;
-    if (MwReadNativeWord(data,0x2905)!=0x2943) return false;
-    marketUnitListPanel.lines[2]=&marketUnitListRows[1].display;
-    if (MwReadNativeWord(data,0x2907)!=0x2955) return false;
-    marketUnitListPanel.lines[3]=&marketUnitListRows[2].display;
-    if (MwReadNativeWord(data,0x2909)!=0x2967) return false;
-    marketUnitListPanel.lines[4]=&marketUnitListRows[3].display;
-    if (MwReadNativeWord(data,0x290B)!=0x2979) return false;
-    marketUnitListPanel.lines[5]=&marketUnitListRows[4].display;
-    if (MwReadNativeWord(data,0x290D)!=0x298B) return false;
-    marketUnitListPanel.lines[6]=&marketUnitListRows[5].display;
-    if (MwReadNativeWord(data,0x290F)!=0x299D) return false;
-    marketUnitListPanel.lines[7]=&marketUnitListRows[6].display;
-    if (MwReadNativeWord(data,0x2911)!=0x29AF) return false;
-    marketUnitListPanel.lines[8]=&marketUnitListRows[7].display;
-    if (MwReadNativeWord(data,0x2913)!=0x29C1) return false;
-    marketUnitListPanel.lines[9]=&marketUnitListRows[8].display;
-    if (MwReadNativeWord(data,0x2915)!=0x29D3) return false;
-    marketUnitListPanel.lines[10]=&marketUnitListRows[9].display;
-    if (MwReadNativeWord(data,0x2917)!=0x29E5) return false;
-    marketUnitListPanel.lines[11]=&marketUnitListRows[10].display;
-    if (MwReadNativeWord(data,0x2919)!=0x29F7) return false;
-    marketUnitListPanel.lines[12]=&marketUnitListRows[11].display;
-    if (MwReadNativeWord(data,0x291B)!=0x2A09) return false;
-    marketUnitListPanel.lines[13]=&marketUnitListRows[12].display;
-    marketMechStatusPanel.x=MwReadNativeWord(data,0x437E);
-    marketMechStatusPanel.y=MwReadNativeWord(data,0x4380);
-    marketMechStatusPanel.width=MwReadNativeWord(data,0x4382);
-    marketMechStatusPanel.bottomInset=MwReadNativeWord(data,0x4384);
-    marketMechStatusPanel.lineCount=MwReadNativeWord(data,0x4386);
-    marketMechStatusPanel.borderEnabled=MwReadNativeWord(data,0x4388);
-    marketMechStatusPanel.lineSpacing=MwReadNativeWord(data,0x438A);
-    marketMechStatusPanel.background=MwReadNativeWord(data,0x438C);
-    if (MwReadNativeWord(data,0x438E)!=0x4396) return false;
-    marketMechStatusPanel.lines[0]=&marketMechStatusLabels[0].display;
-    if (MwReadNativeWord(data,0x4390)!=0x4418) return false;
-    marketMechStatusPanel.lines[1]=&marketMechStatusLabels[1].display;
-    if (MwReadNativeWord(data,0x4392)!=0x4421) return false;
-    marketMechStatusPanel.lines[2]=&marketMechStatusLabels[2].display;
-    if (MwReadNativeWord(data,0x4394)!=0x4434) return false;
-    marketMechStatusPanel.lines[3]=&marketMechStatusLabels[3].display;
-    marketDropShipStatusPanel.x=MwReadNativeWord(data,0x443E);
-    marketDropShipStatusPanel.y=MwReadNativeWord(data,0x4440);
-    marketDropShipStatusPanel.width=MwReadNativeWord(data,0x4442);
-    marketDropShipStatusPanel.bottomInset=MwReadNativeWord(data,0x4444);
-    marketDropShipStatusPanel.lineCount=MwReadNativeWord(data,0x4446);
-    marketDropShipStatusPanel.borderEnabled=MwReadNativeWord(data,0x4448);
-    marketDropShipStatusPanel.lineSpacing=MwReadNativeWord(data,0x444A);
-    marketDropShipStatusPanel.background=MwReadNativeWord(data,0x444C);
-    if (MwReadNativeWord(data,0x444E)!=0x4454) return false;
-    marketDropShipStatusPanel.lines[0]=&marketDropShipStatusLabels[0].display;
-    if (MwReadNativeWord(data,0x4450)!=0x4496) return false;
-    marketDropShipStatusPanel.lines[1]=&marketDropShipStatusLabels[1].display;
-    if (MwReadNativeWord(data,0x4452)!=0x449F) return false;
-    marketDropShipStatusPanel.lines[2]=&marketDropShipStatusLabels[2].display;
-    marketComponentPanel.x=MwReadNativeWord(data,0x44F1);
-    marketComponentPanel.y=MwReadNativeWord(data,0x44F3);
-    marketComponentPanel.width=MwReadNativeWord(data,0x44F5);
-    marketComponentPanel.bottomInset=MwReadNativeWord(data,0x44F7);
-    marketComponentPanel.lineCount=MwReadNativeWord(data,0x44F9);
-    marketComponentPanel.borderEnabled=MwReadNativeWord(data,0x44FB);
-    marketComponentPanel.lineSpacing=MwReadNativeWord(data,0x44FD);
-    marketComponentPanel.background=MwReadNativeWord(data,0x44FF);
-    if (MwReadNativeWord(data,0x4501)!=0x4531) return false;
-    marketComponentPanel.lines[0]=&marketComponentTitle.display;
-    if (MwReadNativeWord(data,0x4503)!=0x454F) return false;
-    marketComponentPanel.lines[1]=&marketSystemConditionRows[0].display;
-    if (MwReadNativeWord(data,0x4505)!=0x456E) return false;
-    marketComponentPanel.lines[2]=&marketSystemConditionRows[1].display;
-    if (MwReadNativeWord(data,0x4507)!=0x458D) return false;
-    marketComponentPanel.lines[3]=&marketSystemConditionRows[2].display;
-    if (MwReadNativeWord(data,0x4509)!=0x45AC) return false;
-    marketComponentPanel.lines[4]=&marketSystemConditionRows[3].display;
-    if (MwReadNativeWord(data,0x450B)!=0x45CB) return false;
-    marketComponentPanel.lines[5]=&marketSystemConditionRows[4].display;
-    if (MwReadNativeWord(data,0x450D)!=0x45EA) return false;
-    marketComponentPanel.lines[6]=&marketSystemConditionRows[5].display;
-    if (MwReadNativeWord(data,0x450F)!=0x4609) return false;
-    marketComponentPanel.lines[7]=&marketSystemConditionRows[6].display;
-    if (MwReadNativeWord(data,0x4511)!=0x4628) return false;
-    marketComponentPanel.lines[8]=&marketSystemConditionRows[7].display;
-    if (MwReadNativeWord(data,0x4513)!=0x4647) return false;
-    marketComponentPanel.lines[9]=&marketSystemConditionRows[8].display;
-    if (MwReadNativeWord(data,0x4515)!=0x4666) return false;
-    marketComponentPanel.lines[10]=&marketSystemConditionRows[9].display;
-    if (MwReadNativeWord(data,0x4517)!=0x4685) return false;
-    marketComponentPanel.lines[11]=&marketBodyCondition.display;
-    if (MwReadNativeWord(data,0x4519)!=0x469D) return false;
-    marketComponentPanel.lines[12]=&marketWeaponHeading.display;
-    if (MwReadNativeWord(data,0x451B)!=0x46BA) return false;
-    marketComponentPanel.lines[13]=&marketWeaponConditionRows[0].display;
-    if (MwReadNativeWord(data,0x451D)!=0x46D9) return false;
-    marketComponentPanel.lines[14]=&marketWeaponConditionRows[1].display;
-    if (MwReadNativeWord(data,0x451F)!=0x46F8) return false;
-    marketComponentPanel.lines[15]=&marketWeaponConditionRows[2].display;
-    if (MwReadNativeWord(data,0x4521)!=0x4717) return false;
-    marketComponentPanel.lines[16]=&marketWeaponConditionRows[3].display;
-    if (MwReadNativeWord(data,0x4523)!=0x4736) return false;
-    marketComponentPanel.lines[17]=&marketWeaponConditionRows[4].display;
-    if (MwReadNativeWord(data,0x4525)!=0x4755) return false;
-    marketComponentPanel.lines[18]=&marketWeaponConditionRows[5].display;
-    if (MwReadNativeWord(data,0x4527)!=0x4774) return false;
-    marketComponentPanel.lines[19]=&marketWeaponConditionRows[6].display;
-    if (MwReadNativeWord(data,0x4529)!=0x4793) return false;
-    marketComponentPanel.lines[20]=&marketWeaponConditionRows[7].display;
-    if (MwReadNativeWord(data,0x452B)!=0x47B2) return false;
-    marketComponentPanel.lines[21]=&marketWeaponConditionRows[8].display;
-    if (MwReadNativeWord(data,0x452D)!=0x47D1) return false;
-    marketComponentPanel.lines[22]=&marketWeaponConditionRows[9].display;
-    if (MwReadNativeWord(data,0x452F)!=0x47F0) return false;
-    marketComponentPanel.lines[23]=&marketComponentDone.display;
-    mechComplexPanel.x=MwReadNativeWord(data,0x25C5);
-    mechComplexPanel.y=MwReadNativeWord(data,0x25C7);
-    mechComplexPanel.width=MwReadNativeWord(data,0x25C9);
-    mechComplexPanel.bottomInset=MwReadNativeWord(data,0x25CB);
-    mechComplexPanel.lineCount=MwReadNativeWord(data,0x25CD);
-    mechComplexPanel.borderEnabled=MwReadNativeWord(data,0x25CF);
-    mechComplexPanel.lineSpacing=MwReadNativeWord(data,0x25D1);
-    mechComplexPanel.background=MwReadNativeWord(data,0x25D3);
-    if (MwReadNativeWord(data,0x25D5)!=0x25DF) return false;
-    mechComplexPanel.lines[0]=&mechComplexLabels[0].display;
-    if (MwReadNativeWord(data,0x25D7)!=0x25F1) return false;
-    mechComplexPanel.lines[1]=&mechComplexLabels[1].display;
-    if (MwReadNativeWord(data,0x25D9)!=0x2603) return false;
-    mechComplexPanel.lines[2]=&mechComplexLabels[2].display;
-    if (MwReadNativeWord(data,0x25DB)!=0x2614) return false;
-    mechComplexPanel.lines[3]=&mechComplexLabels[3].display;
-    if (MwReadNativeWord(data,0x25DD)!=0x2624) return false;
-    mechComplexPanel.lines[4]=&mechComplexLabels[4].display;
-    ownedUnitListPanel.x=MwReadNativeWord(data,0x266A);
-    ownedUnitListPanel.y=MwReadNativeWord(data,0x266C);
-    ownedUnitListPanel.width=MwReadNativeWord(data,0x266E);
-    ownedUnitListPanel.bottomInset=MwReadNativeWord(data,0x2670);
-    ownedUnitListPanel.lineCount=MwReadNativeWord(data,0x2672);
-    ownedUnitListPanel.borderEnabled=MwReadNativeWord(data,0x2674);
-    ownedUnitListPanel.lineSpacing=MwReadNativeWord(data,0x2676);
-    ownedUnitListPanel.background=MwReadNativeWord(data,0x2678);
-    if (MwReadNativeWord(data,0x267A)!=0x2696) return false;
-    ownedUnitListPanel.lines[0]=&ownedUnitListHeading.display;
-    if (MwReadNativeWord(data,0x267C)!=0x26B5) return false;
-    ownedUnitListPanel.lines[1]=&ownedUnitListRows[0].display;
-    if (MwReadNativeWord(data,0x267E)!=0x26D3) return false;
-    ownedUnitListPanel.lines[2]=&ownedUnitListRows[1].display;
-    if (MwReadNativeWord(data,0x2680)!=0x26F1) return false;
-    ownedUnitListPanel.lines[3]=&ownedUnitListRows[2].display;
-    if (MwReadNativeWord(data,0x2682)!=0x270F) return false;
-    ownedUnitListPanel.lines[4]=&ownedUnitListRows[3].display;
-    if (MwReadNativeWord(data,0x2684)!=0x272D) return false;
-    ownedUnitListPanel.lines[5]=&ownedUnitListRows[4].display;
-    if (MwReadNativeWord(data,0x2686)!=0x274B) return false;
-    ownedUnitListPanel.lines[6]=&ownedUnitListRows[5].display;
-    if (MwReadNativeWord(data,0x2688)!=0x2769) return false;
-    ownedUnitListPanel.lines[7]=&ownedUnitListRows[6].display;
-    if (MwReadNativeWord(data,0x268A)!=0x2787) return false;
-    ownedUnitListPanel.lines[8]=&ownedUnitListRows[7].display;
-    if (MwReadNativeWord(data,0x268C)!=0x27A5) return false;
-    ownedUnitListPanel.lines[9]=&ownedUnitListRows[8].display;
-    if (MwReadNativeWord(data,0x268E)!=0x27C3) return false;
-    ownedUnitListPanel.lines[10]=&ownedUnitListRows[9].display;
-    if (MwReadNativeWord(data,0x2690)!=0x27E1) return false;
-    ownedUnitListPanel.lines[11]=&ownedUnitListRows[10].display;
-    if (MwReadNativeWord(data,0x2692)!=0x27FF) return false;
-    ownedUnitListPanel.lines[12]=&ownedUnitListRows[11].display;
-    if (MwReadNativeWord(data,0x2694)!=0x281D) return false;
-    ownedUnitListPanel.lines[13]=&ownedUnitListRows[12].display;
-    mechStatusPanel.x=MwReadNativeWord(data,0x2C3F);
-    mechStatusPanel.y=MwReadNativeWord(data,0x2C41);
-    mechStatusPanel.width=MwReadNativeWord(data,0x2C43);
-    mechStatusPanel.bottomInset=MwReadNativeWord(data,0x2C45);
-    mechStatusPanel.lineCount=MwReadNativeWord(data,0x2C47);
-    mechStatusPanel.borderEnabled=MwReadNativeWord(data,0x2C49);
-    mechStatusPanel.lineSpacing=MwReadNativeWord(data,0x2C4B);
-    mechStatusPanel.background=MwReadNativeWord(data,0x2C4D);
-    if (MwReadNativeWord(data,0x2C4F)!=0x2C5B) return false;
-    mechStatusPanel.lines[0]=&mechStatusLabels[0].display;
-    if (MwReadNativeWord(data,0x2C51)!=0x2CCA) return false;
-    mechStatusPanel.lines[1]=&mechStatusLabels[1].display;
-    if (MwReadNativeWord(data,0x2C53)!=0x2CD6) return false;
-    mechStatusPanel.lines[2]=&mechStatusLabels[2].display;
-    if (MwReadNativeWord(data,0x2C55)!=0x2CE6) return false;
-    mechStatusPanel.lines[3]=&mechStatusLabels[3].display;
-    if (MwReadNativeWord(data,0x2C57)!=0x2CF2) return false;
-    mechStatusPanel.lines[4]=&mechStatusLabels[4].display;
-    if (MwReadNativeWord(data,0x2C59)!=0x2CFC) return false;
-    mechStatusPanel.lines[5]=&mechStatusLabels[5].display;
-    dropShipStatusPanel.x=MwReadNativeWord(data,0x2D06);
-    dropShipStatusPanel.y=MwReadNativeWord(data,0x2D08);
-    dropShipStatusPanel.width=MwReadNativeWord(data,0x2D0A);
-    dropShipStatusPanel.bottomInset=MwReadNativeWord(data,0x2D0C);
-    dropShipStatusPanel.lineCount=MwReadNativeWord(data,0x2D0E);
-    dropShipStatusPanel.borderEnabled=MwReadNativeWord(data,0x2D10);
-    dropShipStatusPanel.lineSpacing=MwReadNativeWord(data,0x2D12);
-    dropShipStatusPanel.background=MwReadNativeWord(data,0x2D14);
-    if (MwReadNativeWord(data,0x2D16)!=0x2D1C) return false;
-    dropShipStatusPanel.lines[0]=&dropShipStatusLabels[0].display;
-    if (MwReadNativeWord(data,0x2D18)!=0x2D3F) return false;
-    dropShipStatusPanel.lines[1]=&dropShipStatusLabels[1].display;
-    if (MwReadNativeWord(data,0x2D1A)!=0x2D49) return false;
-    dropShipStatusPanel.lines[2]=&dropShipStatusLabels[2].display;
-    componentRepairPanel.x=MwReadNativeWord(data,0x3214);
-    componentRepairPanel.y=MwReadNativeWord(data,0x3216);
-    componentRepairPanel.width=MwReadNativeWord(data,0x3218);
-    componentRepairPanel.bottomInset=MwReadNativeWord(data,0x321A);
-    componentRepairPanel.lineCount=MwReadNativeWord(data,0x321C);
-    componentRepairPanel.borderEnabled=MwReadNativeWord(data,0x321E);
-    componentRepairPanel.lineSpacing=MwReadNativeWord(data,0x3220);
-    componentRepairPanel.background=MwReadNativeWord(data,0x3222);
-    if (MwReadNativeWord(data,0x3224)!=0x3254) return false;
-    componentRepairPanel.lines[0]=&repairTitle.display;
-    if (MwReadNativeWord(data,0x3226)!=0x3272) return false;
-    componentRepairPanel.lines[1]=&repairSystemConditionRows[0].display;
-    if (MwReadNativeWord(data,0x3228)!=0x3291) return false;
-    componentRepairPanel.lines[2]=&repairSystemConditionRows[1].display;
-    if (MwReadNativeWord(data,0x322A)!=0x32B0) return false;
-    componentRepairPanel.lines[3]=&repairSystemConditionRows[2].display;
-    if (MwReadNativeWord(data,0x322C)!=0x32CF) return false;
-    componentRepairPanel.lines[4]=&repairSystemConditionRows[3].display;
-    if (MwReadNativeWord(data,0x322E)!=0x32EE) return false;
-    componentRepairPanel.lines[5]=&repairSystemConditionRows[4].display;
-    if (MwReadNativeWord(data,0x3230)!=0x330D) return false;
-    componentRepairPanel.lines[6]=&repairSystemConditionRows[5].display;
-    if (MwReadNativeWord(data,0x3232)!=0x332C) return false;
-    componentRepairPanel.lines[7]=&repairSystemConditionRows[6].display;
-    if (MwReadNativeWord(data,0x3234)!=0x334B) return false;
-    componentRepairPanel.lines[8]=&repairSystemConditionRows[7].display;
-    if (MwReadNativeWord(data,0x3236)!=0x336A) return false;
-    componentRepairPanel.lines[9]=&repairSystemConditionRows[8].display;
-    if (MwReadNativeWord(data,0x3238)!=0x3389) return false;
-    componentRepairPanel.lines[10]=&repairSystemConditionRows[9].display;
-    if (MwReadNativeWord(data,0x323A)!=0x33A8) return false;
-    componentRepairPanel.lines[11]=&repairBodyCondition.display;
-    if (MwReadNativeWord(data,0x323C)!=0x33C0) return false;
-    componentRepairPanel.lines[12]=&repairFooter.display;
-    if (MwReadNativeWord(data,0x323E)!=0x3403) return false;
-    componentRepairPanel.lines[13]=&repairWeaponConditionRows[0].display;
-    if (MwReadNativeWord(data,0x3240)!=0x3422) return false;
-    componentRepairPanel.lines[14]=&repairWeaponConditionRows[1].display;
-    if (MwReadNativeWord(data,0x3242)!=0x3441) return false;
-    componentRepairPanel.lines[15]=&repairWeaponConditionRows[2].display;
-    if (MwReadNativeWord(data,0x3244)!=0x3460) return false;
-    componentRepairPanel.lines[16]=&repairWeaponConditionRows[3].display;
-    if (MwReadNativeWord(data,0x3246)!=0x347F) return false;
-    componentRepairPanel.lines[17]=&repairWeaponConditionRows[4].display;
-    if (MwReadNativeWord(data,0x3248)!=0x349E) return false;
-    componentRepairPanel.lines[18]=&repairWeaponConditionRows[5].display;
-    if (MwReadNativeWord(data,0x324A)!=0x34BD) return false;
-    componentRepairPanel.lines[19]=&repairWeaponConditionRows[6].display;
-    if (MwReadNativeWord(data,0x324C)!=0x34DC) return false;
-    componentRepairPanel.lines[20]=&repairWeaponConditionRows[7].display;
-    if (MwReadNativeWord(data,0x324E)!=0x34FB) return false;
-    componentRepairPanel.lines[21]=&repairWeaponConditionRows[8].display;
-    if (MwReadNativeWord(data,0x3250)!=0x351A) return false;
-    componentRepairPanel.lines[22]=&repairWeaponConditionRows[9].display;
-    if (MwReadNativeWord(data,0x3252)!=0x3539) return false;
-    componentRepairPanel.lines[23]=&repairWeaponConditionRows[10].display;
-    for (uint16_t i=0;i<rearmConfirmationMenu.recordCount;++i)
-    {
-        const uint8_t *encoded=data+0x316D+i*CAMPAIGN_UI_RECORD_BYTES;
-        MwUiRecord *row=&rearmConfirmationMenu.records[i];
-        row->enabled=encoded[0];row->textRecord=encoded[1];
-        row->x=MwReadNativeWord(encoded,2);row->y=MwReadNativeWord(encoded,4);
-        row->activateCodeOffset=MwReadNativeWord(encoded,6);row->pictureIndex=MwReadNativeWord(encoded,8);
-        row->upRecordIndex=encoded[10];row->downRecordIndex=encoded[11];
-        row->leftRecordIndex=encoded[12];row->rightRecordIndex=encoded[13];
-        row->text=NULL;row->textColour=NULL;
-    }
-    if (MwReadNativeWord(data,0x3175)!=0x3147) return false;
-    rearmConfirmationMenu.records[0].text=rearmConfirmationLabels[1].text;
-    rearmConfirmationMenu.records[0].textColour=&(rearmConfirmationLabels[1].display).colour;
-    if (MwReadNativeWord(data,0x3183)!=0x3153) return false;
-    rearmConfirmationMenu.records[1].text=rearmConfirmationLabels[2].text;
-    rearmConfirmationMenu.records[1].textColour=&(rearmConfirmationLabels[2].display).colour;
-    for (uint16_t i=0;i<saleConfirmationMenu.recordCount;++i)
-    {
-        const uint8_t *encoded=data+0x30F0+i*CAMPAIGN_UI_RECORD_BYTES;
-        MwUiRecord *row=&saleConfirmationMenu.records[i];
-        row->enabled=encoded[0];row->textRecord=encoded[1];
-        row->x=MwReadNativeWord(encoded,2);row->y=MwReadNativeWord(encoded,4);
-        row->activateCodeOffset=MwReadNativeWord(encoded,6);row->pictureIndex=MwReadNativeWord(encoded,8);
-        row->upRecordIndex=encoded[10];row->downRecordIndex=encoded[11];
-        row->leftRecordIndex=encoded[12];row->rightRecordIndex=encoded[13];
-        row->text=NULL;row->textColour=NULL;
-    }
-    if (MwReadNativeWord(data,0x30F8)!=0x30DC) return false;
-    saleConfirmationMenu.records[0].text=saleConfirmationLabels[1].text;
-    saleConfirmationMenu.records[0].textColour=&(saleConfirmationLabels[1].display).colour;
-    if (MwReadNativeWord(data,0x3106)!=0x30E8) return false;
-    saleConfirmationMenu.records[1].text=saleConfirmationLabels[2].text;
-    saleConfirmationMenu.records[1].textColour=&(saleConfirmationLabels[2].display).colour;
-    for (uint16_t i=0;i<marketUnitListMenu.recordCount;++i)
-    {
-        const uint8_t *encoded=data+0x2A1B+i*CAMPAIGN_UI_RECORD_BYTES;
-        MwUiRecord *row=&marketUnitListMenu.records[i];
-        row->enabled=encoded[0];row->textRecord=encoded[1];
-        row->x=MwReadNativeWord(encoded,2);row->y=MwReadNativeWord(encoded,4);
-        row->activateCodeOffset=MwReadNativeWord(encoded,6);row->pictureIndex=MwReadNativeWord(encoded,8);
-        row->upRecordIndex=encoded[10];row->downRecordIndex=encoded[11];
-        row->leftRecordIndex=encoded[12];row->rightRecordIndex=encoded[13];
-        row->text=NULL;row->textColour=NULL;
-    }
-    if (MwReadNativeWord(data,0x2A23)!=0x2935) return false;
-    marketUnitListMenu.records[0].text=marketUnitListRows[0].text;
-    marketUnitListMenu.records[0].textColour=&(marketUnitListRows[0].display).colour;
-    if (MwReadNativeWord(data,0x2A31)!=0x2947) return false;
-    marketUnitListMenu.records[1].text=marketUnitListRows[1].text;
-    marketUnitListMenu.records[1].textColour=&(marketUnitListRows[1].display).colour;
-    if (MwReadNativeWord(data,0x2A3F)!=0x2959) return false;
-    marketUnitListMenu.records[2].text=marketUnitListRows[2].text;
-    marketUnitListMenu.records[2].textColour=&(marketUnitListRows[2].display).colour;
-    if (MwReadNativeWord(data,0x2A4D)!=0x296B) return false;
-    marketUnitListMenu.records[3].text=marketUnitListRows[3].text;
-    marketUnitListMenu.records[3].textColour=&(marketUnitListRows[3].display).colour;
-    if (MwReadNativeWord(data,0x2A5B)!=0x297D) return false;
-    marketUnitListMenu.records[4].text=marketUnitListRows[4].text;
-    marketUnitListMenu.records[4].textColour=&(marketUnitListRows[4].display).colour;
-    if (MwReadNativeWord(data,0x2A69)!=0x298F) return false;
-    marketUnitListMenu.records[5].text=marketUnitListRows[5].text;
-    marketUnitListMenu.records[5].textColour=&(marketUnitListRows[5].display).colour;
-    if (MwReadNativeWord(data,0x2A77)!=0x29A1) return false;
-    marketUnitListMenu.records[6].text=marketUnitListRows[6].text;
-    marketUnitListMenu.records[6].textColour=&(marketUnitListRows[6].display).colour;
-    if (MwReadNativeWord(data,0x2A85)!=0x29B3) return false;
-    marketUnitListMenu.records[7].text=marketUnitListRows[7].text;
-    marketUnitListMenu.records[7].textColour=&(marketUnitListRows[7].display).colour;
-    if (MwReadNativeWord(data,0x2A93)!=0x29C5) return false;
-    marketUnitListMenu.records[8].text=marketUnitListRows[8].text;
-    marketUnitListMenu.records[8].textColour=&(marketUnitListRows[8].display).colour;
-    if (MwReadNativeWord(data,0x2AA1)!=0x29D7) return false;
-    marketUnitListMenu.records[9].text=marketUnitListRows[9].text;
-    marketUnitListMenu.records[9].textColour=&(marketUnitListRows[9].display).colour;
-    if (MwReadNativeWord(data,0x2AAF)!=0x29E9) return false;
-    marketUnitListMenu.records[10].text=marketUnitListRows[10].text;
-    marketUnitListMenu.records[10].textColour=&(marketUnitListRows[10].display).colour;
-    if (MwReadNativeWord(data,0x2ABD)!=0x29FB) return false;
-    marketUnitListMenu.records[11].text=marketUnitListRows[11].text;
-    marketUnitListMenu.records[11].textColour=&(marketUnitListRows[11].display).colour;
-    if (MwReadNativeWord(data,0x2ACB)!=0x2A0D) return false;
-    marketUnitListMenu.records[12].text=marketUnitListRows[12].text;
-    marketUnitListMenu.records[12].textColour=&(marketUnitListRows[12].display).colour;
-    for (uint16_t i=0;i<marketMechMenu.recordCount;++i)
-    {
-        const uint8_t *encoded=data+0x44A9+i*CAMPAIGN_UI_RECORD_BYTES;
-        MwUiRecord *row=&marketMechMenu.records[i];
-        row->enabled=encoded[0];row->textRecord=encoded[1];
-        row->x=MwReadNativeWord(encoded,2);row->y=MwReadNativeWord(encoded,4);
-        row->activateCodeOffset=MwReadNativeWord(encoded,6);row->pictureIndex=MwReadNativeWord(encoded,8);
-        row->upRecordIndex=encoded[10];row->downRecordIndex=encoded[11];
-        row->leftRecordIndex=encoded[12];row->rightRecordIndex=encoded[13];
-        row->text=NULL;row->textColour=NULL;
-    }
-    if (MwReadNativeWord(data,0x44B1)!=0x441C) return false;
-    marketMechMenu.records[0].text=marketMechStatusLabels[1].text;
-    marketMechMenu.records[0].textColour=&(marketMechStatusLabels[1].display).colour;
-    if (MwReadNativeWord(data,0x44BF)!=0x4425) return false;
-    marketMechMenu.records[1].text=marketMechStatusLabels[2].text;
-    marketMechMenu.records[1].textColour=&(marketMechStatusLabels[2].display).colour;
-    if (MwReadNativeWord(data,0x44CD)!=0x4438) return false;
-    marketMechMenu.records[2].text=marketMechStatusLabels[3].text;
-    marketMechMenu.records[2].textColour=&(marketMechStatusLabels[3].display).colour;
-    for (uint16_t i=0;i<marketDropShipMenu.recordCount;++i)
-    {
-        const uint8_t *encoded=data+0x44D3+i*CAMPAIGN_UI_RECORD_BYTES;
-        MwUiRecord *row=&marketDropShipMenu.records[i];
-        row->enabled=encoded[0];row->textRecord=encoded[1];
-        row->x=MwReadNativeWord(encoded,2);row->y=MwReadNativeWord(encoded,4);
-        row->activateCodeOffset=MwReadNativeWord(encoded,6);row->pictureIndex=MwReadNativeWord(encoded,8);
-        row->upRecordIndex=encoded[10];row->downRecordIndex=encoded[11];
-        row->leftRecordIndex=encoded[12];row->rightRecordIndex=encoded[13];
-        row->text=NULL;row->textColour=NULL;
-    }
-    if (MwReadNativeWord(data,0x44DB)!=0x449A) return false;
-    marketDropShipMenu.records[0].text=marketDropShipStatusLabels[1].text;
-    marketDropShipMenu.records[0].textColour=&(marketDropShipStatusLabels[1].display).colour;
-    if (MwReadNativeWord(data,0x44E9)!=0x44A3) return false;
-    marketDropShipMenu.records[1].text=marketDropShipStatusLabels[2].text;
-    marketDropShipMenu.records[1].textColour=&(marketDropShipStatusLabels[2].display).colour;
-    for (uint16_t i=0;i<marketComponentMenu.recordCount;++i)
-    {
-        const uint8_t *encoded=data+0x480F+i*CAMPAIGN_UI_RECORD_BYTES;
-        MwUiRecord *row=&marketComponentMenu.records[i];
-        row->enabled=encoded[0];row->textRecord=encoded[1];
-        row->x=MwReadNativeWord(encoded,2);row->y=MwReadNativeWord(encoded,4);
-        row->activateCodeOffset=MwReadNativeWord(encoded,6);row->pictureIndex=MwReadNativeWord(encoded,8);
-        row->upRecordIndex=encoded[10];row->downRecordIndex=encoded[11];
-        row->leftRecordIndex=encoded[12];row->rightRecordIndex=encoded[13];
-        row->text=NULL;row->textColour=NULL;
-    }
-    if (MwReadNativeWord(data,0x4817)!=0x4553) return false;
-    marketComponentMenu.records[0].text=marketSystemConditionRows[0].caption.text;
-    marketComponentMenu.records[0].textColour=&(marketSystemConditionRows[0].display).colour;
-    for (uint16_t i=0;i<mechComplexMenu.recordCount;++i)
-    {
-        const uint8_t *encoded=data+0x2632+i*CAMPAIGN_UI_RECORD_BYTES;
-        MwUiRecord *row=&mechComplexMenu.records[i];
-        row->enabled=encoded[0];row->textRecord=encoded[1];
-        row->x=MwReadNativeWord(encoded,2);row->y=MwReadNativeWord(encoded,4);
-        row->activateCodeOffset=MwReadNativeWord(encoded,6);row->pictureIndex=MwReadNativeWord(encoded,8);
-        row->upRecordIndex=encoded[10];row->downRecordIndex=encoded[11];
-        row->leftRecordIndex=encoded[12];row->rightRecordIndex=encoded[13];
-        row->text=NULL;row->textColour=NULL;
-    }
-    if (MwReadNativeWord(data,0x263A)!=0x25F5) return false;
-    mechComplexMenu.records[0].text=mechComplexLabels[1].text;
-    mechComplexMenu.records[0].textColour=&(mechComplexLabels[1].display).colour;
-    if (MwReadNativeWord(data,0x2648)!=0x2607) return false;
-    mechComplexMenu.records[1].text=mechComplexLabels[2].text;
-    mechComplexMenu.records[1].textColour=&(mechComplexLabels[2].display).colour;
-    if (MwReadNativeWord(data,0x2656)!=0x2618) return false;
-    mechComplexMenu.records[2].text=mechComplexLabels[3].text;
-    mechComplexMenu.records[2].textColour=&(mechComplexLabels[3].display).colour;
-    if (MwReadNativeWord(data,0x2664)!=0x2628) return false;
-    mechComplexMenu.records[3].text=mechComplexLabels[4].text;
-    mechComplexMenu.records[3].textColour=&(mechComplexLabels[4].display).colour;
-    for (uint16_t i=0;i<planetHubMenu.recordCount;++i)
-    {
-        const uint8_t *encoded=data+0x1083+i*CAMPAIGN_UI_RECORD_BYTES;
-        MwUiRecord *row=&planetHubMenu.records[i];
-        row->enabled=encoded[0];row->textRecord=encoded[1];
-        row->x=MwReadNativeWord(encoded,2);row->y=MwReadNativeWord(encoded,4);
-        row->activateCodeOffset=MwReadNativeWord(encoded,6);row->pictureIndex=MwReadNativeWord(encoded,8);
-        row->upRecordIndex=encoded[10];row->downRecordIndex=encoded[11];
-        row->leftRecordIndex=encoded[12];row->rightRecordIndex=encoded[13];
-        row->text=NULL;row->textColour=NULL;
-    }
-    for (uint16_t i=0;i<contractHubMenu.recordCount;++i)
-    {
-        const uint8_t *encoded=data+0x10D7+i*CAMPAIGN_UI_RECORD_BYTES;
-        MwUiRecord *row=&contractHubMenu.records[i];
-        row->enabled=encoded[0];row->textRecord=encoded[1];
-        row->x=MwReadNativeWord(encoded,2);row->y=MwReadNativeWord(encoded,4);
-        row->activateCodeOffset=MwReadNativeWord(encoded,6);row->pictureIndex=MwReadNativeWord(encoded,8);
-        row->upRecordIndex=encoded[10];row->downRecordIndex=encoded[11];
-        row->leftRecordIndex=encoded[12];row->rightRecordIndex=encoded[13];
-        row->text=NULL;row->textColour=NULL;
-    }
-    for (uint16_t i=0;i<remotePlanetHubMenu.recordCount;++i)
-    {
-        const uint8_t *encoded=data+0x1101+i*CAMPAIGN_UI_RECORD_BYTES;
-        MwUiRecord *row=&remotePlanetHubMenu.records[i];
-        row->enabled=encoded[0];row->textRecord=encoded[1];
-        row->x=MwReadNativeWord(encoded,2);row->y=MwReadNativeWord(encoded,4);
-        row->activateCodeOffset=MwReadNativeWord(encoded,6);row->pictureIndex=MwReadNativeWord(encoded,8);
-        row->upRecordIndex=encoded[10];row->downRecordIndex=encoded[11];
-        row->leftRecordIndex=encoded[12];row->rightRecordIndex=encoded[13];
-        row->text=NULL;row->textColour=NULL;
-    }
-    for (uint16_t i=0;i<ownedUnitListMenu.recordCount;++i)
-    {
-        const uint8_t *encoded=data+0x283B+i*CAMPAIGN_UI_RECORD_BYTES;
-        MwUiRecord *row=&ownedUnitListMenu.records[i];
-        row->enabled=encoded[0];row->textRecord=encoded[1];
-        row->x=MwReadNativeWord(encoded,2);row->y=MwReadNativeWord(encoded,4);
-        row->activateCodeOffset=MwReadNativeWord(encoded,6);row->pictureIndex=MwReadNativeWord(encoded,8);
-        row->upRecordIndex=encoded[10];row->downRecordIndex=encoded[11];
-        row->leftRecordIndex=encoded[12];row->rightRecordIndex=encoded[13];
-        row->text=NULL;row->textColour=NULL;
-    }
-    if (MwReadNativeWord(data,0x2843)!=0x26B9) return false;
-    ownedUnitListMenu.records[0].text=ownedUnitListRows[0].caption.text;
-    ownedUnitListMenu.records[0].textColour=&(ownedUnitListRows[0].display).colour;
-    if (MwReadNativeWord(data,0x2851)!=0x26D7) return false;
-    ownedUnitListMenu.records[1].text=ownedUnitListRows[1].caption.text;
-    ownedUnitListMenu.records[1].textColour=&(ownedUnitListRows[1].display).colour;
-    if (MwReadNativeWord(data,0x285F)!=0x26F5) return false;
-    ownedUnitListMenu.records[2].text=ownedUnitListRows[2].caption.text;
-    ownedUnitListMenu.records[2].textColour=&(ownedUnitListRows[2].display).colour;
-    if (MwReadNativeWord(data,0x286D)!=0x2713) return false;
-    ownedUnitListMenu.records[3].text=ownedUnitListRows[3].caption.text;
-    ownedUnitListMenu.records[3].textColour=&(ownedUnitListRows[3].display).colour;
-    if (MwReadNativeWord(data,0x287B)!=0x2731) return false;
-    ownedUnitListMenu.records[4].text=ownedUnitListRows[4].caption.text;
-    ownedUnitListMenu.records[4].textColour=&(ownedUnitListRows[4].display).colour;
-    if (MwReadNativeWord(data,0x2889)!=0x274F) return false;
-    ownedUnitListMenu.records[5].text=ownedUnitListRows[5].caption.text;
-    ownedUnitListMenu.records[5].textColour=&(ownedUnitListRows[5].display).colour;
-    if (MwReadNativeWord(data,0x2897)!=0x276D) return false;
-    ownedUnitListMenu.records[6].text=ownedUnitListRows[6].caption.text;
-    ownedUnitListMenu.records[6].textColour=&(ownedUnitListRows[6].display).colour;
-    if (MwReadNativeWord(data,0x28A5)!=0x278B) return false;
-    ownedUnitListMenu.records[7].text=ownedUnitListRows[7].caption.text;
-    ownedUnitListMenu.records[7].textColour=&(ownedUnitListRows[7].display).colour;
-    if (MwReadNativeWord(data,0x28B3)!=0x27A9) return false;
-    ownedUnitListMenu.records[8].text=ownedUnitListRows[8].caption.text;
-    ownedUnitListMenu.records[8].textColour=&(ownedUnitListRows[8].display).colour;
-    if (MwReadNativeWord(data,0x28C1)!=0x27C7) return false;
-    ownedUnitListMenu.records[9].text=ownedUnitListRows[9].caption.text;
-    ownedUnitListMenu.records[9].textColour=&(ownedUnitListRows[9].display).colour;
-    if (MwReadNativeWord(data,0x28CF)!=0x27E5) return false;
-    ownedUnitListMenu.records[10].text=ownedUnitListRows[10].caption.text;
-    ownedUnitListMenu.records[10].textColour=&(ownedUnitListRows[10].display).colour;
-    if (MwReadNativeWord(data,0x28DD)!=0x2803) return false;
-    ownedUnitListMenu.records[11].text=ownedUnitListRows[11].caption.text;
-    ownedUnitListMenu.records[11].textColour=&(ownedUnitListRows[11].display).colour;
-    if (MwReadNativeWord(data,0x28EB)!=0x2821) return false;
-    ownedUnitListMenu.records[12].text=ownedUnitListRows[12].caption.text;
-    ownedUnitListMenu.records[12].textColour=&(ownedUnitListRows[12].display).colour;
-    for (uint16_t i=0;i<mechServiceMenu.recordCount;++i)
-    {
-        const uint8_t *encoded=data+0x2D53+i*CAMPAIGN_UI_RECORD_BYTES;
-        MwUiRecord *row=&mechServiceMenu.records[i];
-        row->enabled=encoded[0];row->textRecord=encoded[1];
-        row->x=MwReadNativeWord(encoded,2);row->y=MwReadNativeWord(encoded,4);
-        row->activateCodeOffset=MwReadNativeWord(encoded,6);row->pictureIndex=MwReadNativeWord(encoded,8);
-        row->upRecordIndex=encoded[10];row->downRecordIndex=encoded[11];
-        row->leftRecordIndex=encoded[12];row->rightRecordIndex=encoded[13];
-        row->text=NULL;row->textColour=NULL;
-    }
-    if (MwReadNativeWord(data,0x2D5B)!=0x2CCE) return false;
-    mechServiceMenu.records[0].text=mechStatusLabels[1].text;
-    mechServiceMenu.records[0].textColour=&(mechStatusLabels[1].display).colour;
-    if (MwReadNativeWord(data,0x2D69)!=0x2CDA) return false;
-    mechServiceMenu.records[1].text=mechStatusLabels[2].text;
-    mechServiceMenu.records[1].textColour=&(mechStatusLabels[2].display).colour;
-    if (MwReadNativeWord(data,0x2D77)!=0x2CEA) return false;
-    mechServiceMenu.records[2].text=mechStatusLabels[3].text;
-    mechServiceMenu.records[2].textColour=&(mechStatusLabels[3].display).colour;
-    if (MwReadNativeWord(data,0x2D85)!=0x2CF6) return false;
-    mechServiceMenu.records[3].text=mechStatusLabels[4].text;
-    mechServiceMenu.records[3].textColour=&(mechStatusLabels[4].display).colour;
-    if (MwReadNativeWord(data,0x2D93)!=0x2D00) return false;
-    mechServiceMenu.records[4].text=mechStatusLabels[5].text;
-    mechServiceMenu.records[4].textColour=&(mechStatusLabels[5].display).colour;
-    for (uint16_t i=0;i<dropShipServiceMenu.recordCount;++i)
-    {
-        const uint8_t *encoded=data+0x2D99+i*CAMPAIGN_UI_RECORD_BYTES;
-        MwUiRecord *row=&dropShipServiceMenu.records[i];
-        row->enabled=encoded[0];row->textRecord=encoded[1];
-        row->x=MwReadNativeWord(encoded,2);row->y=MwReadNativeWord(encoded,4);
-        row->activateCodeOffset=MwReadNativeWord(encoded,6);row->pictureIndex=MwReadNativeWord(encoded,8);
-        row->upRecordIndex=encoded[10];row->downRecordIndex=encoded[11];
-        row->leftRecordIndex=encoded[12];row->rightRecordIndex=encoded[13];
-        row->text=NULL;row->textColour=NULL;
-    }
-    if (MwReadNativeWord(data,0x2DA1)!=0x2D43) return false;
-    dropShipServiceMenu.records[0].text=dropShipStatusLabels[1].text;
-    dropShipServiceMenu.records[0].textColour=&(dropShipStatusLabels[1].display).colour;
-    if (MwReadNativeWord(data,0x2DAF)!=0x2D4D) return false;
-    dropShipServiceMenu.records[1].text=dropShipStatusLabels[2].text;
-    dropShipServiceMenu.records[1].textColour=&(dropShipStatusLabels[2].display).colour;
-    for (uint16_t i=0;i<componentRepairMenu.recordCount;++i)
-    {
-        const uint8_t *encoded=data+0x3558+i*CAMPAIGN_UI_RECORD_BYTES;
-        MwUiRecord *row=&componentRepairMenu.records[i];
-        row->enabled=encoded[0];row->textRecord=encoded[1];
-        row->x=MwReadNativeWord(encoded,2);row->y=MwReadNativeWord(encoded,4);
-        row->activateCodeOffset=MwReadNativeWord(encoded,6);row->pictureIndex=MwReadNativeWord(encoded,8);
-        row->upRecordIndex=encoded[10];row->downRecordIndex=encoded[11];
-        row->leftRecordIndex=encoded[12];row->rightRecordIndex=encoded[13];
-        row->text=NULL;row->textColour=NULL;
-    }
-    if (MwReadNativeWord(data,0x3560)!=0x3276) return false;
-    componentRepairMenu.records[0].text=repairSystemConditionRows[0].caption.text;
-    componentRepairMenu.records[0].textColour=&(repairSystemConditionRows[0].display).colour;
-    if (MwReadNativeWord(data,0x356E)!=0x3295) return false;
-    componentRepairMenu.records[1].text=repairSystemConditionRows[1].caption.text;
-    componentRepairMenu.records[1].textColour=&(repairSystemConditionRows[1].display).colour;
-    if (MwReadNativeWord(data,0x357C)!=0x32B4) return false;
-    componentRepairMenu.records[2].text=repairSystemConditionRows[2].caption.text;
-    componentRepairMenu.records[2].textColour=&(repairSystemConditionRows[2].display).colour;
-    if (MwReadNativeWord(data,0x358A)!=0x32D3) return false;
-    componentRepairMenu.records[3].text=repairSystemConditionRows[3].caption.text;
-    componentRepairMenu.records[3].textColour=&(repairSystemConditionRows[3].display).colour;
-    if (MwReadNativeWord(data,0x3598)!=0x32F2) return false;
-    componentRepairMenu.records[4].text=repairSystemConditionRows[4].caption.text;
-    componentRepairMenu.records[4].textColour=&(repairSystemConditionRows[4].display).colour;
-    if (MwReadNativeWord(data,0x35A6)!=0x3311) return false;
-    componentRepairMenu.records[5].text=repairSystemConditionRows[5].caption.text;
-    componentRepairMenu.records[5].textColour=&(repairSystemConditionRows[5].display).colour;
-    if (MwReadNativeWord(data,0x35B4)!=0x3330) return false;
-    componentRepairMenu.records[6].text=repairSystemConditionRows[6].caption.text;
-    componentRepairMenu.records[6].textColour=&(repairSystemConditionRows[6].display).colour;
-    if (MwReadNativeWord(data,0x35C2)!=0x334F) return false;
-    componentRepairMenu.records[7].text=repairSystemConditionRows[7].caption.text;
-    componentRepairMenu.records[7].textColour=&(repairSystemConditionRows[7].display).colour;
-    if (MwReadNativeWord(data,0x35D0)!=0x336E) return false;
-    componentRepairMenu.records[8].text=repairSystemConditionRows[8].caption.text;
-    componentRepairMenu.records[8].textColour=&(repairSystemConditionRows[8].display).colour;
-    if (MwReadNativeWord(data,0x35DE)!=0x338D) return false;
-    componentRepairMenu.records[9].text=repairSystemConditionRows[9].caption.text;
-    componentRepairMenu.records[9].textColour=&(repairSystemConditionRows[9].display).colour;
-    if (MwReadNativeWord(data,0x35EC)!=0x33AC) return false;
-    componentRepairMenu.records[10].text=repairBodyCondition.caption.text;
-    componentRepairMenu.records[10].textColour=&(repairBodyCondition.display).colour;
-    if (MwReadNativeWord(data,0x35FA)!=0x3407) return false;
-    componentRepairMenu.records[11].text=repairWeaponConditionRows[0].caption.text;
-    componentRepairMenu.records[11].textColour=&(repairWeaponConditionRows[0].display).colour;
-    if (MwReadNativeWord(data,0x3608)!=0x3426) return false;
-    componentRepairMenu.records[12].text=repairWeaponConditionRows[1].caption.text;
-    componentRepairMenu.records[12].textColour=&(repairWeaponConditionRows[1].display).colour;
-    if (MwReadNativeWord(data,0x3616)!=0x3445) return false;
-    componentRepairMenu.records[13].text=repairWeaponConditionRows[2].caption.text;
-    componentRepairMenu.records[13].textColour=&(repairWeaponConditionRows[2].display).colour;
-    if (MwReadNativeWord(data,0x3624)!=0x3464) return false;
-    componentRepairMenu.records[14].text=repairWeaponConditionRows[3].caption.text;
-    componentRepairMenu.records[14].textColour=&(repairWeaponConditionRows[3].display).colour;
-    if (MwReadNativeWord(data,0x3632)!=0x3483) return false;
-    componentRepairMenu.records[15].text=repairWeaponConditionRows[4].caption.text;
-    componentRepairMenu.records[15].textColour=&(repairWeaponConditionRows[4].display).colour;
-    if (MwReadNativeWord(data,0x3640)!=0x34A2) return false;
-    componentRepairMenu.records[16].text=repairWeaponConditionRows[5].caption.text;
-    componentRepairMenu.records[16].textColour=&(repairWeaponConditionRows[5].display).colour;
-    if (MwReadNativeWord(data,0x364E)!=0x34C1) return false;
-    componentRepairMenu.records[17].text=repairWeaponConditionRows[6].caption.text;
-    componentRepairMenu.records[17].textColour=&(repairWeaponConditionRows[6].display).colour;
-    if (MwReadNativeWord(data,0x365C)!=0x34E0) return false;
-    componentRepairMenu.records[18].text=repairWeaponConditionRows[7].caption.text;
-    componentRepairMenu.records[18].textColour=&(repairWeaponConditionRows[7].display).colour;
-    if (MwReadNativeWord(data,0x366A)!=0x34FF) return false;
-    componentRepairMenu.records[19].text=repairWeaponConditionRows[8].caption.text;
-    componentRepairMenu.records[19].textColour=&(repairWeaponConditionRows[8].display).colour;
-    if (MwReadNativeWord(data,0x3678)!=0x351E) return false;
-    componentRepairMenu.records[20].text=repairWeaponConditionRows[9].caption.text;
-    componentRepairMenu.records[20].textColour=&(repairWeaponConditionRows[9].display).colour;
-    if (MwReadNativeWord(data,0x3686)!=0x353D) return false;
-    componentRepairMenu.records[21].text=repairWeaponConditionRows[10].caption.text;
-    componentRepairMenu.records[21].textColour=&(repairWeaponConditionRows[10].display).colour;
-    for (uint16_t chassis=0;chassis<8;++chassis)
-        for (uint16_t region=0;region<10;++region)
-        {
-            MwMechDiagramRectangle *rectangle=region?&mechBodyDiagramLayouts[chassis].bodyRegions[region-1]:&mechBodyDiagramLayouts[chassis].background;
-            uint16_t at=0x3CEE +chassis*0x50+region*8;
-            rectangle->x=MwReadNativeWord(data,at);rectangle->y=MwReadNativeWord(data,(uint16_t)(at+2));
-            rectangle->width=MwReadNativeWord(data,(uint16_t)(at+4));rectangle->height=MwReadNativeWord(data,(uint16_t)(at+6));
-        }
-    /* These initial near values have no live object until their callers set them. */
-    repairQuoteDamage=NULL;componentRepairDamage=NULL;
-    mechDiagramBodyDamage=NULL;mechDiagramRectangle=NULL;uiMenu=NULL;
-    return ImportPilotUiData(data) && ImportTravelUiData(data) && MwImportCampaignEventData(data,byteCount)
-        && MwImportCampaignOptionsData(data,byteCount) && MwImportCampaignHandoffData(data,byteCount);
-}
-/* Installation decoder, not an added native gameplay procedure. */
-static bool ImportPilotUiData(const uint8_t *data)
-{
-    companyMenuPanel.x=MwReadNativeWord(data,0x21CE);
-    companyMenuPanel.y=MwReadNativeWord(data,0x21D0);
-    companyMenuPanel.width=MwReadNativeWord(data,0x21D2);
-    companyMenuPanel.bottomInset=MwReadNativeWord(data,0x21D4);
-    companyMenuPanel.lineCount=MwReadNativeWord(data,0x21D6);
-    companyMenuPanel.borderEnabled=MwReadNativeWord(data,0x21D8);
-    companyMenuPanel.lineSpacing=MwReadNativeWord(data,0x21DA);
-    companyMenuPanel.background=MwReadNativeWord(data,0x21DC);
-    if (companyMenuPanel.lineCount!=4) return false;
-    if (MwReadNativeWord(data,0x21DE)!=0x21E6) return false;
-    if (!ImportInitialString(data,0x21EB,companyMenuLabels[0].text,sizeof(companyMenuLabels[0].text))) return false;
-    ImportInitialText(data,0x21E6,&companyMenuLabels[0].display,companyMenuLabels[0].text,0);
-    companyMenuPanel.lines[0]=&companyMenuLabels[0].display;
-    if (MwReadNativeWord(data,0x21E0)!=0x21F8) return false;
-    if (!ImportInitialString(data,0x21FD,companyMenuLabels[1].text,sizeof(companyMenuLabels[1].text))) return false;
-    ImportInitialText(data,0x21F8,&companyMenuLabels[1].display,companyMenuLabels[1].text,0);
-    companyMenuPanel.lines[1]=&companyMenuLabels[1].display;
-    if (MwReadNativeWord(data,0x21E2)!=0x220A) return false;
-    if (!ImportInitialString(data,0x220F,companyMenuLabels[2].text,sizeof(companyMenuLabels[2].text))) return false;
-    ImportInitialText(data,0x220A,&companyMenuLabels[2].display,companyMenuLabels[2].text,0);
-    companyMenuPanel.lines[2]=&companyMenuLabels[2].display;
-    if (MwReadNativeWord(data,0x21E4)!=0x221C) return false;
-    if (!ImportInitialString(data,0x2221,companyMenuLabels[3].text,sizeof(companyMenuLabels[3].text))) return false;
-    ImportInitialText(data,0x221C,&companyMenuLabels[3].display,companyMenuLabels[3].text,0);
-    companyMenuPanel.lines[3]=&companyMenuLabels[3].display;
-    commanderProfilePanel.x=MwReadNativeWord(data,0x2258);
-    commanderProfilePanel.y=MwReadNativeWord(data,0x225A);
-    commanderProfilePanel.width=MwReadNativeWord(data,0x225C);
-    commanderProfilePanel.bottomInset=MwReadNativeWord(data,0x225E);
-    commanderProfilePanel.lineCount=MwReadNativeWord(data,0x2260);
-    commanderProfilePanel.borderEnabled=MwReadNativeWord(data,0x2262);
-    commanderProfilePanel.lineSpacing=MwReadNativeWord(data,0x2264);
-    commanderProfilePanel.background=MwReadNativeWord(data,0x2266);
-    if (commanderProfilePanel.lineCount!=11) return false;
-    if (MwReadNativeWord(data,0x2268)!=0x227E) return false;
-    if (!ImportInitialString(data,0x2283,commanderProfileLabels[0].text,sizeof(commanderProfileLabels[0].text))) return false;
-    ImportInitialText(data,0x227E,&commanderProfileLabels[0].display,commanderProfileLabels[0].text,0);
-    commanderProfilePanel.lines[0]=&commanderProfileLabels[0].display;
-    if (MwReadNativeWord(data,0x226A)!=0x2290) return false;
-    if (!ImportInitialString(data,0x2295,commanderProfileLabels[1].text,sizeof(commanderProfileLabels[1].text))) return false;
-    ImportInitialText(data,0x2290,&commanderProfileLabels[1].display,commanderProfileLabels[1].text,0);
-    commanderProfilePanel.lines[1]=&commanderProfileLabels[1].display;
-    if (MwReadNativeWord(data,0x226C)!=0x22A0) return false;
-    if (!ImportInitialString(data,0x22A5,commanderProfileLabels[2].text,sizeof(commanderProfileLabels[2].text))) return false;
-    ImportInitialText(data,0x22A0,&commanderProfileLabels[2].display,commanderProfileLabels[2].text,0);
-    commanderProfilePanel.lines[2]=&commanderProfileLabels[2].display;
-    if (MwReadNativeWord(data,0x226E)!=0x22AA) return false;
-    if (!ImportInitialString(data,0x22AF,commanderProfileLabels[3].text,sizeof(commanderProfileLabels[3].text))) return false;
-    ImportInitialText(data,0x22AA,&commanderProfileLabels[3].display,commanderProfileLabels[3].text,0);
-    commanderProfilePanel.lines[3]=&commanderProfileLabels[3].display;
-    if (MwReadNativeWord(data,0x2270)!=0x22BB) return false;
-    if (!ImportInitialString(data,0x22C0,commanderProfileLabels[4].text,sizeof(commanderProfileLabels[4].text))) return false;
-    ImportInitialText(data,0x22BB,&commanderProfileLabels[4].display,commanderProfileLabels[4].text,0);
-    commanderProfilePanel.lines[4]=&commanderProfileLabels[4].display;
-    if (MwReadNativeWord(data,0x2272)!=0x22C8) return false;
-    if (!ImportInitialString(data,0x22CD,commanderProfileLabels[5].text,sizeof(commanderProfileLabels[5].text))) return false;
-    ImportInitialText(data,0x22C8,&commanderProfileLabels[5].display,commanderProfileLabels[5].text,0);
-    commanderProfilePanel.lines[5]=&commanderProfileLabels[5].display;
-    if (MwReadNativeWord(data,0x2274)!=0x22DF) return false;
-    if (!ImportInitialString(data,0x22E4,commanderProfileLabels[6].text,sizeof(commanderProfileLabels[6].text))) return false;
-    ImportInitialText(data,0x22DF,&commanderProfileLabels[6].display,commanderProfileLabels[6].text,0);
-    commanderProfilePanel.lines[6]=&commanderProfileLabels[6].display;
-    if (MwReadNativeWord(data,0x2276)!=0x22ED) return false;
-    if (!ImportInitialString(data,0x22F2,commanderProfileLabels[7].text,sizeof(commanderProfileLabels[7].text))) return false;
-    ImportInitialText(data,0x22ED,&commanderProfileLabels[7].display,commanderProfileLabels[7].text,0);
-    commanderProfilePanel.lines[7]=&commanderProfileLabels[7].display;
-    if (MwReadNativeWord(data,0x2278)!=0x22FB) return false;
-    if (!ImportInitialString(data,0x2300,commanderProfileLabels[8].text,sizeof(commanderProfileLabels[8].text))) return false;
-    ImportInitialText(data,0x22FB,&commanderProfileLabels[8].display,commanderProfileLabels[8].text,0);
-    commanderProfilePanel.lines[8]=&commanderProfileLabels[8].display;
-    if (MwReadNativeWord(data,0x227A)!=0x2309) return false;
-    if (!ImportInitialString(data,0x230E,commanderProfileLabels[9].text,sizeof(commanderProfileLabels[9].text))) return false;
-    ImportInitialText(data,0x2309,&commanderProfileLabels[9].display,commanderProfileLabels[9].text,0);
-    commanderProfilePanel.lines[9]=&commanderProfileLabels[9].display;
-    if (MwReadNativeWord(data,0x227C)!=0x2317) return false;
-    if (!ImportInitialString(data,0x231C,commanderProfileLabels[10].text,sizeof(commanderProfileLabels[10].text))) return false;
-    ImportInitialText(data,0x2317,&commanderProfileLabels[10].display,commanderProfileLabels[10].text,0);
-    commanderProfilePanel.lines[10]=&commanderProfileLabels[10].display;
-    crewLabelsPanel.x=MwReadNativeWord(data,0x2325);
-    crewLabelsPanel.y=MwReadNativeWord(data,0x2327);
-    crewLabelsPanel.width=MwReadNativeWord(data,0x2329);
-    crewLabelsPanel.bottomInset=MwReadNativeWord(data,0x232B);
-    crewLabelsPanel.lineCount=MwReadNativeWord(data,0x232D);
-    crewLabelsPanel.borderEnabled=MwReadNativeWord(data,0x232F);
-    crewLabelsPanel.lineSpacing=MwReadNativeWord(data,0x2331);
-    crewLabelsPanel.background=MwReadNativeWord(data,0x2333);
-    if (crewLabelsPanel.lineCount!=7) return false;
-    if (MwReadNativeWord(data,0x2335)!=0x2343) return false;
-    if (!ImportInitialString(data,0x2348,crewLabels[0].text,sizeof(crewLabels[0].text))) return false;
-    ImportInitialText(data,0x2343,&crewLabels[0].display,crewLabels[0].text,0);
-    crewLabelsPanel.lines[0]=&crewLabels[0].display;
-    if (MwReadNativeWord(data,0x2337)!=0x234D) return false;
-    if (!ImportInitialString(data,0x2352,crewLabels[1].text,sizeof(crewLabels[1].text))) return false;
-    ImportInitialText(data,0x234D,&crewLabels[1].display,crewLabels[1].text,0);
-    crewLabelsPanel.lines[1]=&crewLabels[1].display;
-    if (MwReadNativeWord(data,0x2339)!=0x2358) return false;
-    if (!ImportInitialString(data,0x235D,crewLabels[2].text,sizeof(crewLabels[2].text))) return false;
-    ImportInitialText(data,0x2358,&crewLabels[2].display,crewLabels[2].text,0);
-    crewLabelsPanel.lines[2]=&crewLabels[2].display;
-    if (MwReadNativeWord(data,0x233B)!=0x2363) return false;
-    if (!ImportInitialString(data,0x2368,crewLabels[3].text,sizeof(crewLabels[3].text))) return false;
-    ImportInitialText(data,0x2363,&crewLabels[3].display,crewLabels[3].text,0);
-    crewLabelsPanel.lines[3]=&crewLabels[3].display;
-    if (MwReadNativeWord(data,0x233D)!=0x236C) return false;
-    if (!ImportInitialString(data,0x2371,crewLabels[4].text,sizeof(crewLabels[4].text))) return false;
-    ImportInitialText(data,0x236C,&crewLabels[4].display,crewLabels[4].text,0);
-    crewLabelsPanel.lines[4]=&crewLabels[4].display;
-    if (MwReadNativeWord(data,0x233F)!=0x2376) return false;
-    if (!ImportInitialString(data,0x237B,crewLabels[5].text,sizeof(crewLabels[5].text))) return false;
-    ImportInitialText(data,0x2376,&crewLabels[5].display,crewLabels[5].text,0);
-    crewLabelsPanel.lines[5]=&crewLabels[5].display;
-    if (MwReadNativeWord(data,0x2341)!=0x2380) return false;
-    if (!ImportInitialString(data,0x2385,crewLabels[6].text,sizeof(crewLabels[6].text))) return false;
-    ImportInitialText(data,0x2380,&crewLabels[6].display,crewLabels[6].text,0);
-    crewLabelsPanel.lines[6]=&crewLabels[6].display;
-    barMenuPanel.x=MwReadNativeWord(data,0x8FF6);
-    barMenuPanel.y=MwReadNativeWord(data,0x8FF8);
-    barMenuPanel.width=MwReadNativeWord(data,0x8FFA);
-    barMenuPanel.bottomInset=MwReadNativeWord(data,0x8FFC);
-    barMenuPanel.lineCount=MwReadNativeWord(data,0x8FFE);
-    barMenuPanel.borderEnabled=MwReadNativeWord(data,0x9000);
-    barMenuPanel.lineSpacing=MwReadNativeWord(data,0x9002);
-    barMenuPanel.background=MwReadNativeWord(data,0x9004);
-    if (barMenuPanel.lineCount!=4) return false;
-    if (MwReadNativeWord(data,0x9006)!=0x900E) return false;
-    if (!ImportInitialString(data,0x9013,barMenuLabels[0].text,sizeof(barMenuLabels[0].text))) return false;
-    ImportInitialText(data,0x900E,&barMenuLabels[0].display,barMenuLabels[0].text,0);
-    barMenuPanel.lines[0]=&barMenuLabels[0].display;
-    if (MwReadNativeWord(data,0x9008)!=0x901B) return false;
-    if (!ImportInitialString(data,0x9020,barMenuLabels[1].text,sizeof(barMenuLabels[1].text))) return false;
-    ImportInitialText(data,0x901B,&barMenuLabels[1].display,barMenuLabels[1].text,0);
-    barMenuPanel.lines[1]=&barMenuLabels[1].display;
-    if (MwReadNativeWord(data,0x900A)!=0x902C) return false;
-    if (!ImportInitialString(data,0x9031,barMenuLabels[2].text,sizeof(barMenuLabels[2].text))) return false;
-    ImportInitialText(data,0x902C,&barMenuLabels[2].display,barMenuLabels[2].text,0);
-    barMenuPanel.lines[2]=&barMenuLabels[2].display;
-    if (MwReadNativeWord(data,0x900C)!=0x903E) return false;
-    if (!ImportInitialString(data,0x9043,barMenuLabels[3].text,sizeof(barMenuLabels[3].text))) return false;
-    ImportInitialText(data,0x903E,&barMenuLabels[3].display,barMenuLabels[3].text,0);
-    barMenuPanel.lines[3]=&barMenuLabels[3].display;
-    recruitInterviewPanel.x=MwReadNativeWord(data,0x9076);
-    recruitInterviewPanel.y=MwReadNativeWord(data,0x9078);
-    recruitInterviewPanel.width=MwReadNativeWord(data,0x907A);
-    recruitInterviewPanel.bottomInset=MwReadNativeWord(data,0x907C);
-    recruitInterviewPanel.lineCount=MwReadNativeWord(data,0x907E);
-    recruitInterviewPanel.borderEnabled=MwReadNativeWord(data,0x9080);
-    recruitInterviewPanel.lineSpacing=MwReadNativeWord(data,0x9082);
-    recruitInterviewPanel.background=MwReadNativeWord(data,0x9084);
-    if (recruitInterviewPanel.lineCount!=3) return false;
-    if (MwReadNativeWord(data,0x9086)!=0x908C) return false;
-    if (!ImportInitialString(data,0x9091,recruitInterviewLabels[0].text,sizeof(recruitInterviewLabels[0].text))) return false;
-    ImportInitialText(data,0x908C,&recruitInterviewLabels[0].display,recruitInterviewLabels[0].text,0);
-    recruitInterviewPanel.lines[0]=&recruitInterviewLabels[0].display;
-    if (MwReadNativeWord(data,0x9088)!=0x90D9) return false;
-    if (!ImportInitialString(data,0x90DE,recruitInterviewLabels[1].text,sizeof(recruitInterviewLabels[1].text))) return false;
-    ImportInitialText(data,0x90D9,&recruitInterviewLabels[1].display,recruitInterviewLabels[1].text,0);
-    recruitInterviewPanel.lines[1]=&recruitInterviewLabels[1].display;
-    if (MwReadNativeWord(data,0x908A)!=0x90E2) return false;
-    if (!ImportInitialString(data,0x90E7,recruitInterviewLabels[2].text,sizeof(recruitInterviewLabels[2].text))) return false;
-    ImportInitialText(data,0x90E2,&recruitInterviewLabels[2].display,recruitInterviewLabels[2].text,0);
-    recruitInterviewPanel.lines[2]=&recruitInterviewLabels[2].display;
-    for (uint16_t i=0;i<3;++i)
-    {
-        uint16_t offset=0x222E +i*CAMPAIGN_UI_RECORD_BYTES;
-        MwUiRecord *record=&companyMenu.records[i];
-        record->enabled=data[offset];record->textRecord=data[offset+1];
-        record->x=MwReadNativeWord(data,offset+2);record->y=MwReadNativeWord(data,offset+4);
-        record->activateCodeOffset=MwReadNativeWord(data,offset+6);
-        record->upRecordIndex=data[offset+0x0A];record->downRecordIndex=data[offset+0x0B];
-        record->leftRecordIndex=data[offset+0x0C];record->rightRecordIndex=data[offset+0x0D];
-        if (MwReadNativeWord(data,offset+8)!=MwReadNativeWord(data,0x21E0+i*2)+4) return false;
-        record->text=companyMenuLabels[i+1].text;record->textColour=&companyMenuLabels[i+1].display.colour;
-    }
-    for (uint16_t i=0;i<3;++i)
-    {
-        uint16_t offset=0x904C+i*CAMPAIGN_UI_RECORD_BYTES;
-        MwUiRecord *record=&barMenu.records[i];
-        record->enabled=data[offset];record->textRecord=data[offset+1];
-        record->x=MwReadNativeWord(data,offset+2);record->y=MwReadNativeWord(data,offset+4);
-        record->activateCodeOffset=MwReadNativeWord(data,offset+6);
-        record->upRecordIndex=data[offset+0x0A];record->downRecordIndex=data[offset+0x0B];
-        record->leftRecordIndex=data[offset+0x0C];record->rightRecordIndex=data[offset+0x0D];
-        if (MwReadNativeWord(data,offset+8)!=MwReadNativeWord(data,0x9008+i*2)+4) return false;
-        record->text=barMenuLabels[i+1].text;record->textColour=&barMenuLabels[i+1].display.colour;
-    }
-    for (uint16_t i=0;i<2;++i)
-    {
-        uint16_t offset=0x90EA+i*CAMPAIGN_UI_RECORD_BYTES;
-        MwUiRecord *record=&recruitInterviewMenu.records[i];
-        record->enabled=data[offset];record->textRecord=data[offset+1];
-        record->x=MwReadNativeWord(data,offset+2);record->y=MwReadNativeWord(data,offset+4);
-        record->activateCodeOffset=MwReadNativeWord(data,offset+6);
-        record->upRecordIndex=data[offset+0x0A];record->downRecordIndex=data[offset+0x0B];
-        record->leftRecordIndex=data[offset+0x0C];record->rightRecordIndex=data[offset+0x0D];
-        if (MwReadNativeWord(data,offset+8)!=MwReadNativeWord(data,0x9088+i*2)+4) return false;
-        record->text=recruitInterviewLabels[i+1].text;record->textColour=&recruitInterviewLabels[i+1].display.colour;
-    }
-    for (uint16_t i=0;i<5;++i)
-    {
-        uint16_t offset=0x238A+i*CAMPAIGN_UI_RECORD_BYTES;
-        MwUiRecord *record=&crewMenu.records[i];
-        record->enabled=data[offset];record->textRecord=data[offset+1];
-        record->x=MwReadNativeWord(data,offset+2);record->y=MwReadNativeWord(data,offset+4);
-        record->activateCodeOffset=MwReadNativeWord(data,offset+6);
-        record->upRecordIndex=data[offset+0x0A];record->downRecordIndex=data[offset+0x0B];
-        record->leftRecordIndex=data[offset+0x0C];record->rightRecordIndex=data[offset+0x0D];
-        record->text=i?NULL:crewLabels[6].text;
-        record->textColour=i?NULL:&crewLabels[6].display.colour;
-        /*273E/28B2 assigns captions before any pilot record is selected. */
-    }
-    crewScreenRightEdge=MwReadNativeWord(data,0x2438);
-    pilotCardRosterSlot=MwReadNativeWord(data,0x243A);
-    pilotCardTextX=MwReadNativeWord(data,0x243C);
-    displayedPilotId=MwReadNativeWord(data,0x243E);
-    pilotCardGunneryTier=MwReadNativeWord(data,0x2440);
-    pilotCardPilotingTier=MwReadNativeWord(data,0x2442);
-    pilotCardPortraitId=MwReadNativeWord(data,0x2444);
-    pilotCardQuotedWageTier=MwReadNativeWord(data,0x2446);
-    pilotCardOwnedUnitSlot=MwReadNativeWord(data,0x2448);
-    ImportInitialWords(data,0x244A,pilotCardColumnOrigins,4);
-    for (uint16_t i=0;i<4;++i)
-    {
-        if (!ImportInitialString(data,MwReadNativeWord(data,0x23D0+i*2),commanderReputationLabels[i],sizeof(commanderReputationLabels[i]))) return false;
-    }
-    const uint16_t attitudeOffsets[5]={0x240D,0x2414,0x241D,0x2425,0x242E};
-    for (uint16_t i=0;i<5;++i)
-        if (!ImportInitialString(data,attitudeOffsets[i],houseAttitudeLabels[i],sizeof(houseAttitudeLabels[i]))) return false;
-    for (uint16_t i=0;i<9;++i)
-    {
-        uint16_t offset=MwReadNativeWord(data,0x23FB+i*2),label=0;
-        while (label<5 && attitudeOffsets[label]!=offset) ++label;
-        if (label==5) return false;
-        houseAttitudeText[i]=houseAttitudeLabels[label];
-    }
-    for (uint16_t i=0;i<PILOT_ASSIGNMENT_CAPTION_COUNT;++i)
-    {
-        uint16_t offset=MwReadNativeWord(data,0x247E +i*2);
-        pilotAssignmentCaptionColours[i]=data[offset];
-        if (!ImportInitialString(data,offset+1,pilotAssignmentCaptions[i],sizeof(pilotAssignmentCaptions[i]))) return false;
-    }
-    companyNavigationPadding=data[0x3020];
-    if (!ImportInitialString(data,0x21C2,commanderProfileName,sizeof(commanderProfileName))) return false;
-    if (!ImportInitialString(data,0x9106,recruitStatLabels,sizeof(recruitStatLabels))) return false;
-    if (!ImportInitialString(data,0x9C39,noAvailableRecruitsText,sizeof(noAvailableRecruitsText))) return false;
-    if (!ImportInitialString(data,0x9C5A,fullFourPilotRosterText,sizeof(fullFourPilotRosterText))) return false;
-    if (!ImportInitialString(data,0x9C8D,fullThreePilotRosterText,sizeof(fullThreePilotRosterText))) return false;
-    return ImportContractData(data);
-}
 
 MwPanelDescriptor contractOfficePanel,contractActionsPanel;
 MwServiceCaption contractOfficeLabels[2],contractActionLabels[3];
 static MwUiRecord contractOfficeRecords[2],contractActionRecords[6];
-static uint8_t contractOfficeNavigationProbe,contractActionsNavigationProbe;
-MwUiMenu contractOfficeMenu={contractOfficeRecords,2,&contractOfficeNavigationProbe};
-MwUiMenu contractActionsMenu={contractActionRecords,6,&contractActionsNavigationProbe};
+/* 0960 probes 5661 and 5807 when following FF from these menus. */
+MwUiMenu contractOfficeMenu={contractOfficeRecords,2,NULL,&travelHousePlanetRows[12].display.y,0};
+MwUiMenu contractActionsMenu={contractActionRecords,6,(const uint8_t *)&travelHousePlanetCancelLabel.text[5]};
 uint16_t negotiatingMissionOfferSlot,negotiatingMissionOfferByteOffset;
 uint8_t contractRequestEditorInitialized,contractRequestTextColour;
 uint16_t contractRequestTermByteOffset,contractNegotiationAttempts;
@@ -1821,72 +502,6 @@ uint16_t acceptedContractAdvanceCbillsLow,acceptedContractAdvanceCbillsHigh;
 uint8_t deploymentRefusalCount,deploymentPenaltySuppressed;
 char commanderNeedsMechText[0x37],assignedMechUnreadyText[0x3A],contractCancelledText[0x4F];
 
-/* Actual EXE import boundary: no runtime segment registry or copied live DS. */
-static bool ImportContractData(const uint8_t *data)
-{
-    memcpy(submitContractCaption,data+0x4B35,6);memcpy(acceptContractCaption,data+0x4B3B,6);
-    const uint16_t panels[]={0x4822,0x49DE},counts[]={2,3},menus[]={0x486F,0x4A15},menuCounts[]={2,6};
-    MwPanelDescriptor *panelOwners[]={&contractOfficePanel,&contractActionsPanel};
-    MwServiceCaption *labels[]={contractOfficeLabels,contractActionLabels};
-    MwUiMenu *menuOwners[]={&contractOfficeMenu,&contractActionsMenu};
-    for (uint16_t group=0;group<2;++group)
-    {
-        MwPanelDescriptor *panel=panelOwners[group];
-        uint16_t header[8];ImportInitialWords(data,panels[group],header,8);
-        panel->x=header[0];panel->y=header[1];panel->width=header[2];panel->bottomInset=header[3];
-        panel->lineCount=header[4];panel->borderEnabled=header[5];panel->lineSpacing=header[6];panel->background=header[7];
-        if (panel->lineCount!=counts[group]) return false;
-        for (uint16_t row=0;row<counts[group];++row)
-        {
-            uint16_t offset=MwReadNativeWord(data,panels[group]+0x10+row*2);
-            MwServiceCaption *caption=&labels[group][row];
-            if (!ImportInitialString(data,offset+5,caption->text,sizeof(caption->text))) return false;
-            ImportInitialText(data,offset,&caption->display,caption->text,0);
-            panel->lines[row]=&caption->display;
-        }
-        for (uint16_t row=0;row<menuCounts[group];++row)
-        {
-            const uint8_t *encoded=data+menus[group]+row*CAMPAIGN_UI_RECORD_BYTES;
-            MwUiRecord *record=&menuOwners[group]->records[row];
-            record->enabled=encoded[0];record->textRecord=encoded[1];
-            record->x=MwReadNativeWord(encoded,2);record->y=MwReadNativeWord(encoded,4);
-            record->activateCodeOffset=MwReadNativeWord(encoded,6);record->pictureIndex=MwReadNativeWord(encoded,8);
-            record->upRecordIndex=encoded[10];record->downRecordIndex=encoded[11];
-            record->leftRecordIndex=encoded[12];record->rightRecordIndex=encoded[13];
-            if (record->textRecord)
-            {
-                if (row>=counts[group] || record->pictureIndex!=MwReadNativeWord(data,panels[group]+0x10+row*2)+4) return false;
-                record->text=labels[group][row].text;record->textColour=&labels[group][row].display.colour;
-            }
-        }
-    }
-    contractOfficeNavigationProbe=data[0x5661];contractActionsNavigationProbe=data[0x5807];
-    return ImportInitialString(data,0x4890,contractNarrative,sizeof(contractNarrative))
-        && ImportInitialString(data,0x4BFA,noContractsText,sizeof(noContractsText))
-        && ImportInitialString(data,0x4C25,negotiationTerminatedText,sizeof(negotiationTerminatedText))
-        && ImportInitialString(data,0x4C6C,contractAcceptedText,sizeof(contractAcceptedText))
-        && ImportInitialString(data,0x4C87,houseContractRefusalText,sizeof(houseContractRefusalText))
-        && ImportInitialString(data,0x0FC0,commanderNeedsMechText,sizeof(commanderNeedsMechText))
-        && ImportInitialString(data,0x0FF7,assignedMechUnreadyText,sizeof(assignedMechUnreadyText))
-        && ImportInitialString(data,0x1031,contractCancelledText,sizeof(contractCancelledText));
-}
-
-/* Installation-only near-directory decoding. Shared entries retain ONE text
- * owner; normal campaign code follows C references, not native address tables. */
-bool MwImportCampaignHandoffData(const uint8_t *data,size_t byteCount)
-{
-    if (!data || byteCount<NATIVE_SEGMENT_BYTE_COUNT) return false;
-    static const uint16_t failureOffsets[CAMPAIGN_HOUSE_COUNT]={0x149B,0x159B,0x159B,0x1528,0x159B};
-    static const uint16_t successOffsets[CAMPAIGN_HOUSE_COUNT]={0x1674,0x1742,0x1742,0x16D6,0x1742};
-    static const uint16_t deductionOffsets[3]={0x178C,0x1834,0x18E0};
-    for (uint16_t house=0;house<CAMPAIGN_HOUSE_COUNT;++house)
-        if (MwReadNativeWord(data,0x1491+house*2)!=failureOffsets[house]
-            || MwReadNativeWord(data,0x166A+house*2)!=successOffsets[house]) return false;
-    for (uint16_t message=0;message<3;++message)
-        if (MwReadNativeWord(data,0x1786+message*2)!=deductionOffsets[message]) return false;
-    return true;
-}
-
 /* Native reserve-ammunition shop state and shared caption/menu owners. */
 uint16_t reserveAmmoShopSelectedRow,reserveAmmoPreviewSelection;
 uint8_t reserveAmmoSelling,reserveAmmoMechColours[11];
@@ -1900,57 +515,937 @@ MwUiRecord reserveAmmoShopRecords[RESERVE_AMMO_MENU_ROWS];
 /* Native FF-neighbour probe is 1090:505A, the existing travel table WORD. */
 MwUiMenu reserveAmmoShopMenu={reserveAmmoShopRecords,RESERVE_AMMO_MENU_ROWS,NULL,&travelSquareRootValues[0x1BA],0};
 
-static bool ImportReserveAmmoUiData(const uint8_t *data)
+static void InitializeIntroUi(void)
+{
+    static const char narration[][0x50] = {
+        "BETWEEN THE FALL OF THE ANCIENT STAR",
+        "LEAGUE AND THE RISE OF THE HEIRS OF",
+        "STEINER-DAVION THERE LIVED AN AGE",
+        "OF WAR UNLIKE ANY BEFORE OR SINCE.",
+        "FIVE GREAT HOUSES STRUGGLED FIERCELY",
+        "FOR SOLE POSSESSION OF THE INNER SPHERE",
+        "OF MAN. ACROSS THIS TROUBLED STARSCAPE",
+        "MARCHED MIGHTY MACHINES OF WAR LIKE",
+        "TITANS THROUGH A GREAT STORM OF FIRE.",
+        "IT WAS AN AGE OF HIGH ADVENTURE..."
+    };
+    memcpy(introNarrationLines, narration, sizeof(narration));
+    introFirstLeftText = (MwIntroPositionedText){ 7, 47,
+        "COMBAT SIMULATOR\r\r  PAUL BOWMAN" };
+    introFirstRightText = (MwIntroPositionedText){ 204, 53,
+        "ROLE-PLAYING SYSTEM\r\r    PETER FOKOS" };
+    introSecondLeftText = (MwIntroPositionedText){ 10, 45,
+        "   DESIGN\r\r JOHN SKEEL\r\rTERRY ISHIDA" };
+    introSecondRightText = (MwIntroPositionedText){ 244, 63,
+        "  DESIGN\r\rPAUL BOWMAN\r\rDAMON SLYE" };
+    introThirdLeftText = (MwIntroPositionedText){ 0, 45,
+        "      ART\r\rPETER\r MITCHELL-DAYTON\r\rCAITLIN\r MITCHELL-DAYTON\r\r  STEVE SNYDER" };
+    introThirdRightText = (MwIntroPositionedText){ 240, 45,
+        "    ART\r\rRON WINNICK\r\rCHUCK AUSTEN\r\rKOBI MILLER" };
+    introFourthLeftText = (MwIntroPositionedText){ 3, 49,
+        "   3D ART\r\r CYRUS KANGA" };
+    introFourthRightText = (MwIntroPositionedText){ 231, 77,
+        "    3D ART\r\rMARK BRENNEMAN" };
+    introFifthLeftText = (MwIntroPositionedText){ 8, 44,
+        "     MUSIC\r\rRUSSELL LIEBLICH\r\r MICHAEL LATHAM\r\r   GARY BOREN" };
+    introFifthRightText = (MwIntroPositionedText){ 231, 71,
+        "    SOUNDS\r\rBRYCE MORSELLO" };
+    introSixthLeftText = (MwIntroPositionedText){ 3, 50,
+        "   PRODUCER\r\rJOHN A.S. SKEEL" };
+    introSixthRightText = (MwIntroPositionedText){ 210, 50,
+        "ASSOCIATE PRODUCER\r\r  STEVE ACKRICH" };
+    introSeventhLeftText = (MwIntroPositionedText){ 0, 55,
+        "BATTLETECH AND\r\rMECHWARRIOR ARE\r\rREGISTERED TRADEMARKS\r\rOF FASA CORPORATION\r\r"
+        "AND ARE USED UNDER\r\rEXCLUSIVE LICENSE." };
+    introSeventhRightText = (MwIntroPositionedText){ 22, 179,
+        "  SIMULATION SOFTWARE COPYRIGHT 1989 DYNAMIX\r\rROLE-PLAYING SOFTWARE "
+        "COPYRIGHT 1989 ACTIVISION" };
+
+    /* 0F8F and 163A use three consecutive entries per picture. */
+    copyProtectionSelection = 0;
+    static const uint16_t pictures[] = { 22, 24, 25, 26, 28, 29, 30, 31 };
+    memcpy(copyProtectionPictureIndices, pictures, sizeof(pictures));
+    static const char callsigns[][COPY_PROTECTION_TEXT_CAPACITY] = {
+        "WHISKEY DELTA TANGO",
+        "XRAY ZULU CHARLIE",
+        "FOXTROT ECHO DELTA",
+        "FOXTROT OSCAR XRAY",
+        "SIERRA ECHO XRAY",
+        "JULIET ALPHA SIERRA",
+        "PAPA FOXTROT",
+        "ECHO GOLF ALPHA",
+        "VICTOR VICTOR",
+        "LIMA GOLF",
+        "ROMEO ALPHA ZULU",
+        "FOXTROT ALPHA DELTA",
+        "CHARLIE CHARLIE",
+        "HOTEL OSCAR TANGO",
+        "FOXTROT ALPHA ROMEO",
+        "TANGO INDIA NOVEMBER",
+        "PAPA BRAVO",
+        "WHISKEY ALPHA ROMEO",
+        "BRAVO ALPHA DELTA",
+        "MIKE ALPHA SIERRA",
+        "ZULU ALPHA ROMEO",
+        "CHARLIE ALPHA TANGO",
+        "HOTEL OSCAR TANGO",
+        "BRAVO ALPHA BRAVO"
+    };
+    memcpy(copyProtectionCallsigns, callsigns, sizeof(callsigns));
+    static const char answers[][COPY_PROTECTION_TEXT_CAPACITY] = {
+        "NIGHT STALKER",
+        "FUTURE GUARD",
+        "RED DAWN",
+        "DUCK SOUP",
+        "DRAGON TAIL",
+        "YELLOW BIRD",
+        "TIN MAN",
+        "BLACK WITCH",
+        "RED ARROW",
+        "SLASHER",
+        "GLORY BOY",
+        "BAD DREAM",
+        "BLACK JACK",
+        "RED LANCE",
+        "SAKHARA",
+        "GRAVE WALKER",
+        "MAD DOG",
+        "SILVER HAWK",
+        "RENEGADE",
+        "SMALL ROOM",
+        "BLACK BARON",
+        "SNOW FIRE",
+        "SCREAMING EAGLE",
+        "GRIM JIM"
+    };
+    memcpy(copyProtectionAnswers, answers, sizeof(answers));
+    memcpy(copyProtectionPrompt,
+        "IN THE INITIATION SEQUENCE FOR\r\rTHIS MECH, THE FOLLOWING CODE\r\rCHECK "
+        "REQUIRES WHAT AUTHORIZATION?\r\r\rCODE CHECK:\r\rAUTHORIZATION CODE:", sizeof(copyProtectionPrompt));
+    memcpy(copyProtectionAcceptedText,
+        "AUTHORIZATION CONFIRMED!\r\rGLAD TO HAVE YOU ABOARD.", sizeof(copyProtectionAcceptedText));
+}
+
+static void InitializeSettlementUi(void)
+{
+    /* 1491, 166A and 1786 already have shared C pointer directories.
+     * Restore the messages without touching the resident exchange. */
+    memcpy(afterActionCrewHeading, "CREW STATUS:", sizeof(afterActionCrewHeading));
+    memcpy(afterActionMechHeading, "MECH STATUS:", sizeof(afterActionMechHeading));
+    memcpy(afterActionSalvageHeading, "SALVAGE:", sizeof(afterActionSalvageHeading));
+    memcpy(afterActionPaymentHeading, "PAYMENT:", sizeof(afterActionPaymentHeading));
+    memcpy(afterActionPercentSuffix, "%", sizeof(afterActionPercentSuffix));
+    static const char status[][8] = { "OK", "KILLED", "MISSING" };
+    memcpy(afterActionPilotStatusText, status, sizeof(status));
+    memcpy(deploymentUneventfulText,
+        "\r\rA VERY BORING AND UNEVENTFUL TOUR OF\rGARRISON DUTY LEAVES YOU RICHER AND\r"
+        "UNSCATHED.", sizeof(deploymentUneventfulText));
+    memcpy(afterActionKuritaFailure,
+        "\rYOUR PITIFUL FAILURE IN THIS SIMPLE\rASSIGNMENT SHOWS YOUR LACK OF ABILITY\r"
+        "AND IS WITHOUT HONOR. A TRUE WARRIOR\rWOULD ASK PERMISSION TO DIE.", sizeof(afterActionKuritaFailure));
+    memcpy(afterActionLiaoFailure,
+        "\rIS THIS HOW YOU WOULD BRING GLORY TO\rHOUSE LIAO? INSOLENT DOG! SUCH A\r"
+        "FAILURE SHOULD BE PUNISHED WITH YOUR\rDEATH!", sizeof(afterActionLiaoFailure));
+    memcpy(afterActionGeneralFailure,
+        "\rWE ARE MOST DISPLEASED WITH YOUR\rINABILITY TO ACHIEVE EVEN SIMPLE\rMILITARY "
+        "GOALS. IT WILL BE DIFFICULT\rTO TRUST YOU WITH FUTURE\rRESPONSIBILITY.", sizeof(afterActionGeneralFailure));
+    memcpy(afterActionKuritaSuccess,
+        "\r\rA MOST EXCELLENT VICTORY! SO WELL DID\rYOU FIGHT ONE WOULD HARDLY BELIEVE "
+        "YOU\rTO BE MERCENARIES.", sizeof(afterActionKuritaSuccess));
+    memcpy(afterActionLiaoSuccess,
+        "\r\rYOUR SUCCESS IN THIS ASSIGNMENT HAS\rBROUGHT HONOR TO THE MOST HIGH AND\r"
+        "UNIVERSAL PARAGON CHANCELLOR LIAO.", sizeof(afterActionLiaoSuccess));
+    memcpy(afterActionGeneralSuccess,
+        "\r\rWELL DONE! YOUR SUCCESS IN THIS\rASSIGNMENT WILL NOT GO UNNOTICED.", sizeof(afterActionGeneralSuccess));
+    memcpy(settlementSupplyDeductionText,
+        "\rTHE MILITARY LIASON OFFICER INFORMS YOU:\rYOU HAVE EXCEEDED YOUR SUPPLY "
+        "ALLOTMENT\rON THIS ASSIGNMENT. IT WILL BE NECESSARY\rTO DEDUCT THESE EXTRA "
+        "CHARGES FROM YOUR\rFEE.", sizeof(settlementSupplyDeductionText));
+    memcpy(settlementPerformanceDeductionText,
+        "\rTHE MILITARY LIASON OFFICER INFORMS YOU:\rOVERALL, THIS MISSION HAS BEEN A\r"
+        "DISAPPOINTMENT AND IT IS NECESSARY TO CUT\rOUR LOSSES. REGRETTABLY, WE MUST "
+        "REDUCE\rYOUR PAYMENTS.", sizeof(settlementPerformanceDeductionText));
+    memcpy(settlementTransportDeductionText,
+        "\rYOU WERE ABANDONED IN THE FIELD BY THE\rHOUSE TRANSPORTS. TRANSPORTAION "
+        "COSTS TO\rGET OUT OF THE SYSTEM HAVE EATEN INTO\rYOUR PROFITS ON THIS ASSIGNMENT.", sizeof(settlementTransportDeductionText));
+    memcpy(settlementNoPaymentText,
+        "\rDESPITE APPARENT SUCCESS, IN OUR OPINION\rYOUR PERFORMANCE ON THIS "
+        "ASSIGNMENT\rCONSTITUTES A BREACH OF CONTRACT!\rYOU WILL RECEIVE NO FURTHER "
+        "PAYMENT!", sizeof(settlementNoPaymentText));
+    memcpy(darkWingAttackFailedText,
+        "\r\rTHE DARKWING CRUSH YOUR ATTACK. IN THE\rCONFUSION YOU MANAGE AN ESCAPE.", sizeof(darkWingAttackFailedText));
+    memcpy(darkWingVictoryText,
+        "AS OILY SMOKE BEGINS TO RISE FROM THE LAST\rDARKWING MECH, THE INFANTRY "
+        "FLEES. INSIDE THE\rABANDONDED BUNKER A HIGH SECURITY VAULT BREAKS\rUNDER "
+        "CONCENTRATED LASER FIRE. BEYOND THE RUINED\rDOOR THE SACRED CHALICE OF HERNE "
+        "SPARKLES WITH\rREFLECTED LIGHT.\rBACK ON ANDER' S MOON, THE CHALICE AND DATA "
+        "DISK\rON OPERATION INROAD CLEAR THE VANDENBURG NAME\rAND THE FAMILY TITLE AND "
+        "HONOR IS RESTORED.\0", sizeof(darkWingVictoryText));
+}
+
+static void InitializeHubUi(void)
+{
+    hubSelectedRecordIndex = 0;
+    numericLeadingDigitSeen = numericGroupingEnabled = 0;
+    memset(numericDecimalDigits, 0, sizeof(numericDecimalDigits));
+    numericRemainderHigh = numericRemainderLow = 0;
+    numericSuppressLeadingZeros = numericNegativeSign = 0;
+    numericFieldDigitCount = numericCursorX = numericCursorY = 0;
+    numericBackgroundColour = numericForegroundColour = 0;
+
+    /* 5ED3 holds near offsets into four consecutive notification strings. */
+    static const uint16_t insetX[] = { 12, 12, 12, 12 };
+    memcpy(notificationTextInsetX, insetX, sizeof(insetX));
+    static const uint16_t insetY[] = { 8, 8, 8, 8 };
+    memcpy(notificationTextInsetY, insetY, sizeof(insetY));
+    static const uint16_t columns[] = { 27, 28, 33, 33 };
+    memcpy(notificationColumns, columns, sizeof(columns));
+    static const uint16_t rows[] = { 5, 7, 6, 6 };
+    memcpy(notificationRows, rows, sizeof(rows));
+    static const uint16_t offsets[] = { 0x5EDB, 0x5F23, 0x5F91, 0x5FF7 };
+    memcpy(notificationTextOffsets, offsets, sizeof(offsets));
+    static const uint8_t messages[] =
+        "FOR THE SECOND MONTH IN\rA ROW YOU COULD NOT PAY\rYOUR CREW SO THEY LEFT." "\0"
+        "FOR THE SECOND MONTH IN\rA ROW YOU COULD NOT PAY\rYOUR DROP SHIP EXPENSES\rSO "
+        "THE CREW LEFT WITH\rYOUR DROP SHIP." "\0"
+        "YOU DON'T HAVE ENOUGH MONEY\rTO PAY YOUR CREW THIS MONTH,\rBUT THEY AGREE TO "
+        "HANG ON\rFOR ANOTHER MONTH." "\0"
+        "YOU DON'T HAVE ENOUGH MONEY\rTO PAY YOUR DROP SHIP CREW\rTHIS MONTH, BUT THEY "
+        "AGREE TO\rHANG ON FOR ANOTHER MONTH.";
+    _Static_assert(sizeof(messages) == sizeof(notificationTextStorage), "Notification offsets");
+    memcpy(notificationTextStorage, messages, sizeof(messages));
+
+    /* 1090:1083 */
+    planetHubMenu.records[0] = (MwUiRecord){ 1, 0, 65, 65, CAMPAIGN_CONTINUE_COMPANY_MENU, 1, NULL, NULL, 5, 1, 0xFF, 3 };
+    planetHubMenu.records[1] = (MwUiRecord){ 1, 0, 65, 115, CAMPAIGN_CONTINUE_MECH_COMPLEX, 1, NULL, NULL, 0, 2, 0xFF, 4 };
+    planetHubMenu.records[2] = (MwUiRecord){ 1, 0, 65, 165, CAMPAIGN_CONTINUE_CONTRACT_OFFICE, 1, NULL, NULL, 1, 3, 0xFF, 5 };
+    planetHubMenu.records[3] = (MwUiRecord){ 1, 0, 230, 65, CAMPAIGN_CONTINUE_OPEN_TRAVEL_SCREEN, 2, NULL, NULL, 2, 4, 0, 0xFF };
+    planetHubMenu.records[4] = (MwUiRecord){ 1, 0, 230, 115, CAMPAIGN_CONTINUE_BAR, 2, NULL, NULL, 3, 5, 1, 0xFF };
+    planetHubMenu.records[5] = (MwUiRecord){ 1, 0, 230, 165, CAMPAIGN_CONTINUE_OPTIONS, 2, NULL, NULL, 4, 0, 2, 0xFF };
+
+    /* 1090:10D7 */
+    contractHubMenu.records[0] = (MwUiRecord){ 1, 0, 65, 65, CAMPAIGN_CONTINUE_COMPANY_MENU, 1, NULL, NULL, 2, 1, 0xFF, 0xFF };
+    contractHubMenu.records[1] = (MwUiRecord){ 1, 0, 65, 115, CAMPAIGN_CONTINUE_MECH_COMPLEX, 1, NULL, NULL, 0, 2, 0xFF, 0xFF };
+    contractHubMenu.records[2] = (MwUiRecord){ 1, 0, 65, 165, CAMPAIGN_CONTINUE_ATTEMPT_DEPLOYMENT, 1, NULL, NULL, 1, 0, 0xFF, 0xFF };
+
+    /* 1090:1101 */
+    remotePlanetHubMenu.records[0] = (MwUiRecord){ 1, 0, 65, 65, CAMPAIGN_CONTINUE_COMPANY_MENU, 1, NULL, NULL, 5, 1, 0xFF, 3 };
+    remotePlanetHubMenu.records[1] = (MwUiRecord){ 1, 0, 65, 115, CAMPAIGN_CONTINUE_MECH_COMPLEX, 1, NULL, NULL, 0, 3, 0xFF, 4 };
+    remotePlanetHubMenu.records[2] = (MwUiRecord){ 1, 0, 65, 165, 0, 1, NULL, NULL, 1, 0, 0xFF, 0xFF };
+    remotePlanetHubMenu.records[3] = (MwUiRecord){ 1, 0, 230, 65, CAMPAIGN_CONTINUE_OPEN_TRAVEL_SCREEN, 2, NULL, NULL, 1, 4, 0, 0xFF };
+    remotePlanetHubMenu.records[4] = (MwUiRecord){ 1, 0, 230, 115, CAMPAIGN_CONTINUE_BAR, 2, NULL, NULL, 3, 5, 1, 0xFF };
+    remotePlanetHubMenu.records[5] = (MwUiRecord){ 1, 0, 230, 165, CAMPAIGN_CONTINUE_OPTIONS, 2, NULL, NULL, 4, 0, 0xFF, 0xFF };
+}
+
+static void InitializePersonnelUi(void)
+{
+    companyMenuSelectedRow = barMenuSelectedRow = 0;
+    crewScreenRightEdge = pilotCardRosterSlot = pilotCardTextX = displayedPilotId = 0;
+    pilotCardGunneryTier = pilotCardPilotingTier = pilotCardPortraitId = 0;
+    pilotCardQuotedWageTier = pilotCardOwnedUnitSlot = 0;
+    static const uint16_t columnOrigins[] = { 44, 112, 180, 248 };
+    memcpy(pilotCardColumnOrigins, columnOrigins, sizeof(columnOrigins));
+    static const char reputations[][0x10] = { "RISKY", "WORTH WATCHING", "VETERAN", "ELITE" };
+    memcpy(commanderReputationLabels, reputations, sizeof(reputations));
+    static const char attitudes[][0x0A] = { "HATRED", "NEGATIVE", "NEUTRAL", "POSITIVE", "CONFIDENT" };
+    memcpy(houseAttitudeLabels, attitudes, sizeof(attitudes));
+    static const uint8_t standingToLabel[] = { 0, 1, 1, 1, 2, 3, 3, 3, 4 };
+    for (unsigned i = 0; i < sizeof(standingToLabel); ++i)
+        houseAttitudeText[i] = houseAttitudeLabels[standingToLabel[i]];
+    static const char assignments[][PILOT_ASSIGNMENT_CAPTION_BYTES] = {
+        "DISMISS",
+        "NONE",
+        "LOCUST",
+        "WASP",
+        "JENNER",
+        "PHOENIX",
+        "SHADOW",
+        "WOLVERINE",
+        "RIFLEMAN",
+        "WARHAMMER",
+        "MARAUDER",
+        "B-MASTER"
+    };
+    memcpy(pilotAssignmentCaptions, assignments, sizeof(assignments));
+    memset(pilotAssignmentCaptionColours, 3, sizeof(pilotAssignmentCaptionColours));
+    memcpy(commanderProfileName, "G BRAVER ", sizeof(commanderProfileName));
+    memcpy(recruitStatLabels, "NAME\rGUNRY\rPILOT\rPAY", sizeof("NAME\rGUNRY\rPILOT\rPAY"));
+    memcpy(noAvailableRecruitsText, "THERE'S NOBODY AROUND RIGHT NOW.", sizeof(noAvailableRecruitsText));
+    memcpy(fullFourPilotRosterText,
+        "SORRY!\rYOU CAN'T HIRE\rMORE THAN THREE\rCREW MEMBERS", sizeof(fullFourPilotRosterText));
+    memcpy(fullThreePilotRosterText,
+        "SORRY!\rYOU CAN'T HIRE\rMORE THAN TWO\rCREW MEMBERS", sizeof("SORRY!\rYOU CAN'T HIRE\rMORE THAN TWO\rCREW MEMBERS"));
+
+    /* 1090:21CE */
+    companyMenuPanel = (MwPanelDescriptor){ 160, 130, 140, 20, 4, 1, 8, 4 };
+    companyMenuPanel.lines[0] = SetCaption(&companyMenuLabels[0], 22, 8, 8, "BLAZING ACES");
+    companyMenuPanel.lines[1] = SetCaption(&companyMenuLabels[1], 22, 20, 3, "    CREW    ");
+    companyMenuPanel.lines[2] = SetCaption(&companyMenuLabels[2], 22, 30, 3, "  NEWS NET  ");
+    companyMenuPanel.lines[3] = SetCaption(&companyMenuLabels[3], 22, 40, 3, "    DONE    ");
+
+    /* 1090:222E */
+    companyMenu.records[0] = TextChoice(1, 182, 150, CAMPAIGN_CONTINUE_CREW_MENU,
+        companyMenuPanel.lines[1], 2, 1, 0xFF, 0xFF);
+    companyMenu.records[1] = TextChoice(1, 182, 160, CAMPAIGN_CONTINUE_NEWSNET,
+        companyMenuPanel.lines[2], 0, 2, 0xFF, 0xFF);
+    companyMenu.records[2] = TextChoice(1, 182, 170, CAMPAIGN_CONTINUE_PLANET_HUB,
+        companyMenuPanel.lines[3], 1, 0, 0xFF, 0xFF);
+
+    /* 1090:2258 */
+    commanderProfilePanel = (MwPanelDescriptor){ 10, 20, 114, 12, 11, 1, 6, 4 };
+    commanderProfilePanel.lines[0] = SetCaption(&commanderProfileLabels[0], 30, 6, 8, "BLAZING ACES");
+    commanderProfilePanel.lines[1] = SetCaption(&commanderProfileLabels[1], 8, 16, 3, "COMMANDER:");
+    commanderProfilePanel.lines[2] = SetCaption(&commanderProfileLabels[2], 8, 24, 3, "AGE:");
+    commanderProfilePanel.lines[3] = SetCaption(&commanderProfileLabels[3], 8, 32, 3, "REPUTATION:");
+    commanderProfilePanel.lines[4] = SetCaption(&commanderProfileLabels[4], 8, 40, 3, "WEALTH:");
+    commanderProfilePanel.lines[5] = SetCaption(&commanderProfileLabels[5], 8, 48, 3, "FAMILY ATTITUDES:");
+    commanderProfilePanel.lines[6] = SetCaption(&commanderProfileLabels[6], 12, 56, 3, "KURITA :");
+    commanderProfilePanel.lines[7] = SetCaption(&commanderProfileLabels[7], 12, 64, 3, "STEINER:");
+    commanderProfilePanel.lines[8] = SetCaption(&commanderProfileLabels[8], 12, 72, 3, "MARIK  :");
+    commanderProfilePanel.lines[9] = SetCaption(&commanderProfileLabels[9], 12, 80, 3, "LIAO   :");
+    commanderProfilePanel.lines[10] = SetCaption(&commanderProfileLabels[10], 12, 88, 3, "DAVION :");
+
+    /* 1090:2325 */
+    crewLabelsPanel = (MwPanelDescriptor){ 0, 68, 44, 8, 7, 0, 6, 4 };
+    crewLabelsPanel.lines[0] = SetCaption(&crewLabels[0], 4, 3, 3, "NAME");
+    crewLabelsPanel.lines[1] = SetCaption(&crewLabels[1], 4, 11, 3, "GUNRY");
+    crewLabelsPanel.lines[2] = SetCaption(&crewLabels[2], 4, 19, 3, "PILOT");
+    crewLabelsPanel.lines[3] = SetCaption(&crewLabels[3], 4, 27, 3, "   ");
+    crewLabelsPanel.lines[4] = SetCaption(&crewLabels[4], 4, 33, 3, "WAGE");
+    crewLabelsPanel.lines[5] = SetCaption(&crewLabels[5], 4, 41, 3, "MECH");
+    crewLabelsPanel.lines[6] = SetCaption(&crewLabels[6], 4, 52, 3, "DONE");
+
+    /* 1090:238A */
+    crewMenu.records[0] = TextChoice(1, 4, 120, CAMPAIGN_CONTINUE_COMPANY_MENU,
+        crewLabelsPanel.lines[6], 1, 0xFF, 0xFF, 1);
+    crewMenu.records[1] = TextChoice(1, 48, 109, CAMPAIGN_CALLBACK_ASSIGN_PILOT_SLOT_ZERO, NULL, 0xFF, 0, 0, 2);
+    crewMenu.records[2] = TextChoice(1, 116, 109, CAMPAIGN_CALLBACK_ASSIGN_PILOT_SLOT_ONE, NULL, 0xFF, 0, 1, 3);
+    crewMenu.records[3] = TextChoice(1, 184, 109, CAMPAIGN_CALLBACK_ASSIGN_PILOT_SLOT_TWO, NULL, 0xFF, 0, 2, 4);
+    crewMenu.records[4] = TextChoice(1, 252, 109, CAMPAIGN_CALLBACK_ASSIGN_PILOT_SLOT_THREE, NULL, 0xFF, 0, 3, 0xFF);
+
+    /* 1090:8FF6 */
+    barMenuPanel = (MwPanelDescriptor){ 160, 130, 140, 16, 4, 4, 8, 4 };
+    barMenuPanel.lines[0] = SetCaption(&barMenuLabels[0], 26, 8, 8, "    BAR");
+    barMenuPanel.lines[1] = SetCaption(&barMenuLabels[1], 26, 20, 3, "ORDER DRINK");
+    barMenuPanel.lines[2] = SetCaption(&barMenuLabels[2], 22, 30, 3, "RECRUIT CREW");
+    barMenuPanel.lines[3] = SetCaption(&barMenuLabels[3], 26, 40, 3, "   LEAVE");
+
+    /* 1090:904C */
+    barMenu.records[0] = TextChoice(1, 186, 150, CAMPAIGN_CONTINUE_ORDER_DRINK,
+        barMenuPanel.lines[1], 2, 1, 0xFF, 0xFF);
+    barMenu.records[1] = TextChoice(1, 182, 160, CAMPAIGN_CONTINUE_RECRUIT_INTERVIEW,
+        barMenuPanel.lines[2], 0, 2, 0xFF, 0xFF);
+    barMenu.records[2] = TextChoice(1, 186, 170, CAMPAIGN_CONTINUE_PLANET_HUB,
+        barMenuPanel.lines[3], 1, 0, 0xFF, 0xFF);
+
+    /* 1090:9076 */
+    recruitInterviewPanel = (MwPanelDescriptor){ 10, 10, 192, 86, 3, 4, 8, 4 };
+    recruitInterviewPanel.lines[0] = SetCaption(&recruitInterviewLabels[0], 16, 8, 8,
+        "HEARD YOU MIGHT\rBE LOOKING FOR\rA GOOD MECH PILOT.\r\r\r\r\r\r\rYOU INTERESTED?");
+    recruitInterviewPanel.lines[1] = SetCaption(&recruitInterviewLabels[1], 84, 90, 3, "YES");
+    recruitInterviewPanel.lines[2] = SetCaption(&recruitInterviewLabels[2], 90, 100, 3, "NO");
+
+    /* 1090:90EA */
+    recruitInterviewMenu.records[0] = TextChoice(1, 94, 100, CAMPAIGN_CONTINUE_HIRE_RECRUIT,
+        recruitInterviewPanel.lines[1], 1, 1, 0xFF, 0xFF);
+    recruitInterviewMenu.records[1] = TextChoice(1, 100, 110, CAMPAIGN_CONTINUE_REJECT_RECRUIT,
+        recruitInterviewPanel.lines[2], 0, 0, 0xFF, 0xFF);
+}
+
+static void InitializeMechComplexUi(void)
+{
+    mechServiceNextAnimationTick = mechServiceAnimationByteOffset = 0;
+    static const uint16_t frames[] = {
+        34, 0, 0, 0, 31, 32, 31, 32, 31, 32, 31, 33,
+        31, 33, 34, 31, 33, 34, 34, 0, 0, 0, 0xFFFF
+    };
+    memcpy(mechComplexAnimationFrames, frames, sizeof(frames));
+    static const uint16_t pictureX[] = { 26, 17, 18, 24, 22, 20, 12, 23, 19, 18, 47 };
+    memcpy(unitDetailPictureXOffsets, pictureX, sizeof(pictureX));
+    static const uint16_t pictureY[] = { 6, 5, 15, 7, 6, 11, 5, 8, 27, 6, 10 };
+    memcpy(unitDetailPictureYOrigins, pictureY, sizeof(pictureY));
+    memcpy(mechNonfunctionalTextBytes, "NONFUNCTIONAL", sizeof(mechNonfunctionalTextBytes));
+    memcpy(unassignedMechWarriorText, "NONE      ", sizeof(unassignedMechWarriorText));
+    memcpy(ammoBayFullText, "AMMO BAY IS FULL!", sizeof(ammoBayFullText));
+    memcpy(ownedListDoneText, "          DONE          ", sizeof(ownedListDoneText));
+
+    /* 1090:25C5 */
+    mechComplexPanel = (MwPanelDescriptor){ 90, 124, 140, 14, 5, 4, 8, 4 };
+    mechComplexPanel.lines[0] = SetCaption(&mechComplexLabels[0], 22, 8, 8, "MECH COMPLEX");
+    mechComplexPanel.lines[1] = SetCaption(&mechComplexLabels[1], 22, 20, 3, "REVIEW MECHS");
+    mechComplexPanel.lines[2] = SetCaption(&mechComplexLabels[2], 22, 30, 3, " EXTRA AMMO");
+    mechComplexPanel.lines[3] = SetCaption(&mechComplexLabels[3], 26, 40, 3, " BUY MECHS");
+    mechComplexPanel.lines[4] = SetCaption(&mechComplexLabels[4], 22, 50, 3, "    DONE");
+
+    /* 1090:2632 */
+    mechComplexMenu.records[0] = TextChoice(1, 112, 144, CAMPAIGN_CONTINUE_OWNED_MECH_LIST,
+        mechComplexPanel.lines[1], 3, 1, 0xFF, 0xFF);
+    mechComplexMenu.records[1] = TextChoice(1, 112, 154, CAMPAIGN_CONTINUE_RESERVE_AMMO_SHOP,
+        mechComplexPanel.lines[2], 0, 2, 0xFF, 0xFF);
+    mechComplexMenu.records[2] = TextChoice(1, 116, 164, CAMPAIGN_CONTINUE_MARKET_MECH_LIST,
+        mechComplexPanel.lines[3], 1, 3, 0xFF, 0xFF);
+    mechComplexMenu.records[3] = TextChoice(1, 112, 174, CAMPAIGN_CONTINUE_PLANET_HUB,
+        mechComplexPanel.lines[4], 2, 0, 0xFF, 0xFF);
+
+    /* 1090:266A. One visible line until the list is populated. */
+    ownedUnitListPanel = (MwPanelDescriptor){ 44, 40, 232, 14, 1, 4, 8, 4 };
+    ownedUnitListPanel.lines[0] = SetCaption(&ownedUnitListHeading, 16, 8, 8, "MECHS OF THE BLAZING ACES");
+    for (unsigned row = 0; row < 13; ++row)
+    {
+        ownedUnitListRows[row] = (MwOwnedUnitListRow){
+            { 16, 20 + row * 10, 3, ownedUnitListRows[row].caption.text }, .caption.text = "                        " };
+        ownedUnitListPanel.lines[row + 1] = &ownedUnitListRows[row].display;
+    }
+
+    /* 1090:283B */
+    for (unsigned row = 0; row < 13; ++row)
+        ownedUnitListMenu.records[row] = TextChoice(1, 60, 60 + row * 10, row ? 0 : CAMPAIGN_CALLBACK_SELECT_OWNED_MECH,
+            ownedUnitListPanel.lines[row + 1], row ? row - 1 : 11, row == 12 ? 0 : row + 1, 0xFF, 0xFF);
+
+    /* 1090:2C3F */
+    mechStatusPanel = (MwPanelDescriptor){ 6, 4, 164, 142, 6, 0, 8, 4 };
+    mechStatusPanel.lines[0] = SetCaption(&mechStatusLabels[0], 8, 8, 3,
+        "       MECH STATUS\r\rTYPE:\r\rCONDITION:\r\rREPAIR COST:\r\rWEIGHT:   TONS\r\rSPEED:    KPH\r\rJUMP CAP:    M\r\rAMMO:");
+    mechStatusPanel.lines[1] = SetCaption(&mechStatusLabels[1], 52, 146, 3, "REPAIR");
+    mechStatusPanel.lines[2] = SetCaption(&mechStatusLabels[2], 52, 154, 3, "REPAIR ALL");
+    mechStatusPanel.lines[3] = SetCaption(&mechStatusLabels[3], 52, 162, 3, "RELOAD");
+    mechStatusPanel.lines[4] = SetCaption(&mechStatusLabels[4], 52, 170, 3, "SELL");
+    mechStatusPanel.lines[5] = SetCaption(&mechStatusLabels[5], 52, 178, 3, "DONE");
+
+    /* 1090:2D53 */
+    mechServiceMenu.records[0] = TextChoice(1, 58, 150, CAMPAIGN_CONTINUE_COMPONENT_REPAIR_MENU,
+        mechStatusPanel.lines[1], 4, 1, 0xFF, 0xFF);
+    mechServiceMenu.records[1] = TextChoice(1, 58, 158, CAMPAIGN_CALLBACK_REPAIR_ALL_COMPONENTS,
+        mechStatusPanel.lines[2], 0, 2, 0xFF, 0xFF);
+    mechServiceMenu.records[2] = TextChoice(1, 58, 166, CAMPAIGN_CONTINUE_QUOTE_MECH_REARM,
+        mechStatusPanel.lines[3], 1, 3, 0xFF, 0xFF);
+    mechServiceMenu.records[3] = TextChoice(1, 58, 174, CAMPAIGN_CALLBACK_BEGIN_MECH_SALE,
+        mechStatusPanel.lines[4], 2, 4, 0xFF, 0xFF);
+    mechServiceMenu.records[4] = TextChoice(1, 58, 182, CAMPAIGN_CONTINUE_OWNED_MECH_LIST,
+        mechStatusPanel.lines[5], 3, 0, 0xFF, 0xFF);
+
+    /* 1090:2D06 */
+    dropShipStatusPanel = (MwPanelDescriptor){ 6, 4, 164, 162, 3, 0, 8, 4 };
+    dropShipStatusPanel.lines[0] = SetCaption(&dropShipStatusLabels[0], 8, 8, 3,
+        "    STATUS\r\rTYPE:\r\rCONDITION:");
+    dropShipStatusPanel.lines[1] = SetCaption(&dropShipStatusLabels[1], 52, 146, 3, "SELL");
+    dropShipStatusPanel.lines[2] = SetCaption(&dropShipStatusLabels[2], 52, 162, 3, "DONE");
+
+    /* 1090:2D99 */
+    dropShipServiceMenu.records[0] = TextChoice(1, 58, 150, CAMPAIGN_CALLBACK_BEGIN_MECH_SALE,
+        dropShipStatusPanel.lines[1], 1, 1, 0xFF, 0xFF);
+    dropShipServiceMenu.records[1] = TextChoice(1, 58, 166, CAMPAIGN_CONTINUE_OWNED_MECH_LIST,
+        dropShipStatusPanel.lines[2], 0, 0, 0xFF, 0xFF);
+
+    /* 1090:3075 */
+    saleConfirmationPanel = (MwPanelDescriptor){ 10, 114, 192, 46, 3, 4, 8, 4 };
+    saleConfirmationPanel.lines[0] = SetCaption(&saleConfirmationLabels[0], 16, 8, 3,
+        "I AM PREPARED TO\rOFFER YOU THE SUM OF\r           C-BILLS\rFOR YOUR MECH.");
+    saleConfirmationPanel.lines[1] = SetCaption(&saleConfirmationLabels[1], 72, 50, 3, "ACCEPT");
+    saleConfirmationPanel.lines[2] = SetCaption(&saleConfirmationLabels[2], 72, 60, 3, "REJECT");
+
+    /* 1090:30F0 */
+    saleConfirmationMenu.records[0] = TextChoice(1, 82, 164, CAMPAIGN_CONTINUE_MECH_SALE,
+        saleConfirmationPanel.lines[1], 1, 1, 0xFF, 0xFF);
+    saleConfirmationMenu.records[1] = TextChoice(1, 82, 174, CAMPAIGN_CONTINUE_CANCEL_MECH_SALE,
+        saleConfirmationPanel.lines[2], 0, 0, 0xFF, 0xFF);
+
+    /* 1090:3110 */
+    rearmConfirmationPanel = (MwPanelDescriptor){ 16, 142, 162, 46, 3, 4, 0, 4 };
+    rearmConfirmationPanel.lines[0] = SetCaption(&rearmConfirmationLabels[0], 12, 8, 3, "RELOAD COST: \r\rWEALTH: ");
+    rearmConfirmationPanel.lines[1] = SetCaption(&rearmConfirmationLabels[1], 63, 30, 3, "RELOAD");
+    rearmConfirmationPanel.lines[2] = SetCaption(&rearmConfirmationLabels[2], 63, 36, 3, "CANCEL");
+
+    /* 1090:316D */
+    rearmConfirmationMenu.records[0] = TextChoice(1, 79, 172, CAMPAIGN_CONTINUE_REARM_MECH,
+        rearmConfirmationPanel.lines[1], 1, 1, 0xFF, 0xFF);
+    rearmConfirmationMenu.records[1] = TextChoice(1, 79, 178, CAMPAIGN_CONTINUE_CANCEL_MECH_REARM,
+        rearmConfirmationPanel.lines[2], 0, 0, 0xFF, 0xFF);
+}
+
+/* 3214 and 44F1 start with identical rows in separate writable storage.
+ * Their headings, completion rows and menu links differ. */
+static void InitializeConditionRows(MwPanelDescriptor *panel, MwComponentConditionTextRow *systems,
+    MwBodyConditionText *body, MwComponentConditionTextRow *weapons)
+{
+    static const char labels[][26] = {
+        "ENGINE:                  ", "GYROS:                   ",
+        "SENSORS:                 ", "LIFE SUPPORT:            ",
+        "HEAT SINK   :   OF       ", "LA ACTUATOR:             ",
+        "RA ACTUATOR:             ", "LL ACTUATOR:             ",
+        "RL ACTUATOR:             ", "JUMP JETS:     OF        "
+    };
+    for (unsigned i = 0; i < 10; ++i)
+    {
+        systems[i].display = (MwPanelText){ 12, 18 + 6 * i, 3, systems[i].caption.text };
+        memcpy(systems[i].caption.text, labels[i], sizeof(labels[i]));
+        panel->lines[1 + i] = &systems[i].display;
+    }
+    *body = (MwBodyConditionText){
+        { 12, 78, 3, body->caption.text }, .caption.text = "ARMOR:           %" };
+    panel->lines[11] = &body->display;
+    for (unsigned i = 0; i < CAMPAIGN_WEAPON_SLOTS; ++i)
+    {
+        weapons[i] = (MwComponentConditionTextRow){
+            { 12, 96 + 6 * i, 3, weapons[i].caption.text }, .caption.text = "                         " };
+        panel->lines[13 + i] = &weapons[i].display;
+    }
+}
+
+static void InitializeRepairsUi(void)
+{
+    mechDiagramUnitKind = 0;
+    componentRepairDamage = NULL;
+    mechDiagramBodyDamage = NULL;
+    mechDiagramRectangle = NULL;
+    static const uint16_t titlePadding[] = { 3, 4, 3, 0, 1, 2, 2, 2, 2, 0, 2 };
+    memcpy(repairTitleLeadingSpacesByKind, titlePadding, sizeof(titlePadding));
+    static const uint16_t damageColours[] = { 3, 13, 9, 1 };
+    memcpy(bodyDamageTierFillColours, damageColours, sizeof(damageColours));
+    memcpy(repairNoJumpJetsTextBytes, "NONE", sizeof(repairNoJumpJetsTextBytes));
+    memcpy(repairJumpJetCountTemplateBytes, "   OF   ", sizeof(repairJumpJetCountTemplateBytes));
+    memcpy(cannotAffordRepairText,
+        "YOU DON'T HAVE ENOUGH MONEY\rTO REPAIR ALL THIS DAMAGE!", sizeof(cannotAffordRepairText));
+    memcpy(noRepairWorkText, "THIS MECH IS NOT DAMAGED.", sizeof(noRepairWorkText));
+    memcpy(repairCompleteText, "ALL SYSTEMS ARE NOW FUNCTIONAL.", sizeof(repairCompleteText));
+    memcpy(repairIncompleteText, "NOT ALL PARTS WERE AVAILABLE.", sizeof(repairIncompleteText));
+    memcpy(repairFailedText, "HAVE TO WAIT FOR PARTS", sizeof(repairFailedText));
+
+    /* 36AE points to FF-terminated lists, including the final DONE line. */
+    static const char labels[][CAMPAIGN_WEAPON_SLOTS + 1][0x0F] = {
+        { "M LAS  CT     ", "MG     RA     ", "MG     LA     ", "DONE     " },
+        { "M LAS  RA     ", "SRM2   LT     ", "DONE     " },
+        { "SRM4   CT     ", "M LAS  RA     ", "M LAS  RA     ", "M LAS  LA     ",
+          "M LAS  LA     ", "DONE     " },
+        { "L LAS  RA     ", "M LAS  RA     ", "M LAS  LA     ", "MG     LA     ",
+          "MG     RA     ", "DONE     " },
+        { "AC/5   LT     ", "LRM5   RT     ", "SRM2   HD     ", "M LAS  RA     ",
+          "DONE     " },
+        { "AC/5   RA     ", "SRM6   LT     ", "M LAS  HD     ", "DONE     " },
+        { "L LAS  RA     ", "L LAS  LA     ", "AC/5   RA     ", "AC/5   LA     ",
+          "M LAS  RT     ", "M LAS  LT     ", "DONE     " },
+        { "PPC    RA     ", "PPC    LA     ", "SRM6   RT     ", "M LAS  RT     ",
+          "M LAS  LT     ", "S LAS  RT     ", "S LAS  LT     ", "MG     RT     ",
+          "MG     LT     ", "DONE     " },
+        { "PPC    RA     ", "PPC    LA     ", "M LAS  RA     ", "M LAS  LA     ",
+          "AC/5   RT     ", "DONE     " },
+        { "PPC    RA     ", "M LAS  RT     ", "M LAS  RT     ", "M LAS  RT     ",
+          "MG     LA     ", "MG     LA     ", "SRM6   LT     ", "M LAS  LT     ",
+          "M LAS  LT     ", "M LAS  LT     ", "DONE" },
+    };
+    memcpy(repairWeaponLabelStorage, labels, sizeof(labels));
+    for (unsigned kind = 0; kind < CAMPAIGN_MECH_KIND_COUNT; ++kind)
+    {
+        unsigned row = 0;
+        while (row <= CAMPAIGN_WEAPON_SLOTS && labels[kind][row][0])
+        {
+            repairWeaponLabels[kind][row] = repairWeaponLabelStorage[kind][row];
+            ++row;
+        }
+        repairWeaponLabels[kind][row] = NULL;
+    }
+
+    /* 3CDA. The Wasp and Wolverine have null diagram entries. Each layout
+     * begins with the background rectangle, followed by nine body regions. */
+    static const MwMechBodyDiagramLayout layouts[] = {
+        { { 191, 12, 111, 176 }, { /* LOCUST */
+            { 211, 22, 17, 37 }, { 267, 21, 17, 37 }, { 207, 59, 31, 129 },
+            { 257, 76, 28, 109 }, { 228, 29, 41, 31 }, { 228, 29, 41, 31 },
+            { 228, 29, 41, 31 }, { 267, 21, 17, 37 }, { 211, 22, 17, 37 },
+        } },
+        { { 185, 17, 121, 162 }, { /* JENNER */
+            { 185, 32, 14, 24 }, { 293, 32, 13, 23 }, { 203, 29, 17, 148 },
+            { 271, 30, 17, 146 }, { 221, 38, 49, 51 }, { 220, 17, 51, 22 },
+            { 220, 17, 51, 22 }, { 220, 17, 26, 20 }, { 246, 17, 26, 20 },
+        } },
+        { { 192, 9, 110, 179 }, { /* PHOENIX_HAWK */
+            { 192, 41, 19, 76 }, { 282, 41, 20, 77 }, { 216, 93, 16, 97 },
+            { 260, 91, 22, 97 }, { 225, 9, 44, 32 }, { 213, 41, 68, 50 },
+            { 213, 41, 68, 50 }, { 213, 41, 34, 52 }, { 246, 41, 35, 52 },
+        } },
+        { { 189, 7, 115, 180 }, { /* SHADOW_HAWK */
+            { 189, 32, 20, 85 }, { 285, 32, 19, 86 }, { 212, 107, 29, 80 },
+            { 254, 107, 26, 79 }, { 219, 8, 53, 30 }, { 237, 39, 18, 69 },
+            { 237, 39, 18, 69 }, { 210, 39, 25, 61 }, { 257, 39, 24, 61 },
+        } },
+        { { 180, 8, 129, 182 }, { /* RIFLEMAN */
+            { 181, 25, 23, 120 }, { 288, 25, 21, 119 }, { 205, 99, 31, 91 },
+            { 255, 101, 33, 89 }, { 228, 11, 35, 24 }, { 211, 48, 67, 27 },
+            { 211, 48, 67, 27 }, { 206, 17, 28, 61 }, { 259, 18, 24, 58 },
+        } },
+        { { 190, 10, 110, 173 }, { /* WARHAMMER */
+            { 193, 35, 16, 62 }, { 284, 37, 17, 58 }, { 203, 98, 34, 85 },
+            { 255, 98, 35, 85 }, { 230, 24, 31, 28 }, { 212, 55, 68, 39 },
+            { 212, 55, 68, 39 }, { 211, 33, 20, 60 }, { 264, 34, 17, 59 },
+        } },
+        { { 186, 29, 117, 157 }, { /* MARAUDER */
+            { 186, 82, 23, 51 }, { 280, 82, 25, 53 }, { 210, 86, 24, 88 },
+            { 255, 87, 31, 84 }, { 209, 29, 70, 51 }, { 209, 29, 70, 51 },
+            { 209, 29, 70, 51 }, { 210, 33, 25, 53 }, { 255, 34, 23, 51 },
+        } },
+        { { 185, 9, 120, 176 }, { /* BATTLEMASTER */
+            { 185, 28, 25, 94 }, { 286, 29, 20, 94 }, { 206, 101, 34, 86 },
+            { 254, 101, 32, 85 }, { 231, 8, 28, 38 }, { 215, 48, 63, 28 },
+            { 215, 48, 63, 28 }, { 209, 48, 30, 53 }, { 254, 48, 30, 54 },
+        } },
+    };
+    memcpy(mechBodyDiagramLayouts, layouts, sizeof(layouts));
+    MwMechBodyDiagramLayout *const byKind[] = {
+        &mechBodyDiagramLayouts[0], NULL, &mechBodyDiagramLayouts[1], &mechBodyDiagramLayouts[2], &mechBodyDiagramLayouts[3],
+        NULL, &mechBodyDiagramLayouts[4], &mechBodyDiagramLayouts[5], &mechBodyDiagramLayouts[6], &mechBodyDiagramLayouts[7]
+    };
+    memcpy(mechBodyDiagramLayoutsByKind, byKind, sizeof(byKind));
+
+    /* 1090:3214. One visible line until the list is populated. */
+    componentRepairPanel = (MwPanelDescriptor){ 0, 0, 160, 0, 1, 0, 0, 4 };
+    componentRepairPanel.lines[0] = SetCaption(&repairTitle, 52, 8, 8, "                        ");
+    InitializeConditionRows(&componentRepairPanel, repairSystemConditionRows,
+        &repairBodyCondition, repairWeaponConditionRows);
+    componentRepairPanel.lines[12] = SetCaption(&repairFooter, 12, 87, 3,
+        "WPN    LOC    CONDITION\r\r\r\r\r\r\r\r\r\r\r\r\r\rCOST OF REPAIR:\r\rWEALTH:");
+    repairWeaponConditionRows[10] = (MwComponentConditionTextRow){
+        { 12, 156, 3, repairWeaponConditionRows[10].caption.text }, .caption.text = "                         " };
+    componentRepairPanel.lines[23] = &repairWeaponConditionRows[10].display;
+
+    /* 1090:3558 */
+    /* The cursor skips the weapon heading. The last link really is 22,
+     * one past the end, before the live repair list is configured. */
+    for (unsigned i = 0; i < REPAIR_UI_RECORD_COUNT; ++i)
+    {
+        MwPanelText *line = componentRepairPanel.lines[i < 11 ? i + 1 : i + 2];
+        componentRepairMenu.records[i] = TextChoice(1, line->x, line->y,
+            i == REPAIR_UI_RECORD_COUNT - 1 ? 0 : CAMPAIGN_CALLBACK_REPAIR_MECH_COMPONENT,
+            line, i ? i - 1 : 0xFF, i + 1, 0xFF, 0xFF);
+    }
+}
+
+static void InitializeMarketUi(void)
+{
+    memcpy(noMarketMechsText,
+        "SORRY, NO MECHS FOR SALE!\rTRY BACK NEXT WEEK.", sizeof(noMarketMechsText));
+    memcpy(dealerPurchaseLimitText,
+        "WE DON'T NEED ANY MORE MECHS\rAT THIS TIME, THANKS.", sizeof(dealerPurchaseLimitText));
+    memcpy(purchaseInsufficientFundsText, "YOU CAN'T AFFORD THIS!", sizeof(purchaseInsufficientFundsText));
+    memcpy(ownedMechCapacityText,
+        "THE LAW ALLOWS A CITIZEN TO\rOWN NO MORE THEN 12 MECHS!", sizeof(ownedMechCapacityText));
+    memcpy(marketListDoneText, "    DONE    ", sizeof(marketListDoneText));
+
+    /* 1090:28F1. One visible line until the list is populated. */
+    marketUnitListPanel = (MwPanelDescriptor){ 88, 40, 144, 14, 1, 4, 8, 4 };
+    marketUnitListPanel.lines[0] = SetCaption(&marketListHeading, 16, 8, 8, "MECHS FOR SALE");
+    for (unsigned row = 0; row < 13; ++row)
+    {
+        marketUnitListRows[row] = (MwMarketUnitListRow){
+            { 24, 20 + row * 10, 3, marketUnitListRows[row].text }, .text = "            " };
+        marketUnitListPanel.lines[row + 1] = &marketUnitListRows[row].display;
+    }
+
+    /* 1090:2A1B */
+    for (unsigned row = 0; row < 13; ++row)
+        marketUnitListMenu.records[row] = TextChoice(1, 112, 60 + row * 10, row ? 0 : CAMPAIGN_CALLBACK_SELECT_MARKET_MECH,
+            marketUnitListPanel.lines[row + 1], row ? row - 1 : 11, row == 12 ? 0 : row + 1, 0xFF, 0xFF);
+
+    /* 1090:437E */
+    marketMechStatusPanel = (MwPanelDescriptor){ 6, 4, 164, 152, 4, 0, 8, 4 };
+    marketMechStatusPanel.lines[0] = SetCaption(&marketMechStatusLabels[0], 8, 8, 3,
+        "     MECH STATUS\r\rTYPE:\r\rCONDITION:\r\rREPAIR COST:\r\rWEIGHT:   TONS\r\rSPEED:    KPH\r\rJUMP CAP:    M\r\rAMMO:\r\r\r\r\r\rPRICE:\r\rWEALTH:");
+    marketMechStatusPanel.lines[1] = SetCaption(&marketMechStatusLabels[1], 46, 166, 3, "BUY");
+    marketMechStatusPanel.lines[2] = SetCaption(&marketMechStatusLabels[2], 46, 174, 3, "DAMAGE LEVELS");
+    marketMechStatusPanel.lines[3] = SetCaption(&marketMechStatusLabels[3], 46, 182, 3, "DONE");
+
+    /* 1090:44A9 */
+    marketMechMenu.records[0] = TextChoice(1, 52, 170, CAMPAIGN_CONTINUE_PURCHASE_MECH,
+        marketMechStatusPanel.lines[1], 2, 1, 0xFF, 0xFF);
+    marketMechMenu.records[1] = TextChoice(1, 52, 178, CAMPAIGN_CALLBACK_INSPECT_MARKET_COMPONENTS,
+        marketMechStatusPanel.lines[2], 0, 2, 0xFF, 0xFF);
+    marketMechMenu.records[2] = TextChoice(1, 52, 186, CAMPAIGN_CONTINUE_MECH_PURCHASE_FINISHED,
+        marketMechStatusPanel.lines[3], 1, 0, 0xFF, 0xFF);
+
+    /* 1090:443E */
+    marketDropShipStatusPanel = (MwPanelDescriptor){ 6, 4, 164, 162, 3, 0, 8, 4 };
+    marketDropShipStatusPanel.lines[0] = SetCaption(&marketDropShipStatusLabels[0], 8, 8, 3,
+        "    STATUS\r\rTYPE:\r\rCONDITION:\r\r\r\r\r\r\r\r\r\r\r\r\r\r\r\rPRICE:\r\rWEALTH:");
+    marketDropShipStatusPanel.lines[1] = SetCaption(&marketDropShipStatusLabels[1], 46, 166, 3, "BUY");
+    marketDropShipStatusPanel.lines[2] = SetCaption(&marketDropShipStatusLabels[2], 46, 174, 3, "DONE");
+
+    /* 1090:44D3 */
+    marketDropShipMenu.records[0] = TextChoice(1, 52, 170, CAMPAIGN_CONTINUE_PURCHASE_MECH,
+        marketDropShipStatusPanel.lines[1], 1, 1, 0xFF, 0xFF);
+    marketDropShipMenu.records[1] = TextChoice(1, 52, 178, CAMPAIGN_CONTINUE_MECH_PURCHASE_FINISHED,
+        marketDropShipStatusPanel.lines[2], 0, 0, 0xFF, 0xFF);
+
+    /* 1090:44F1. One visible line until the list is populated. */
+    marketComponentPanel = (MwPanelDescriptor){ 0, 0, 164, 0, 1, 0, 0, 4 };
+    marketComponentPanel.lines[0] = SetCaption(&marketComponentTitle, 52, 8, 8, "                        ");
+    InitializeConditionRows(&marketComponentPanel, marketSystemConditionRows,
+        &marketBodyCondition, marketWeaponConditionRows);
+    marketComponentPanel.lines[12] = SetCaption(&marketWeaponHeading, 12, 87, 3, "WPN    LOC    CONDITION");
+    marketComponentPanel.lines[23] = SetCaption(&marketComponentDone, 12, 156, 3, "                         ");
+
+    /* 1090:480F */
+    marketComponentMenu.records[0] = TextChoice(1, 12, 18, 0, marketComponentPanel.lines[1], 0xFF, 0xFF, 0xFF, 0xFF);
+}
+
+static void InitializeReserveAmmoUi(void)
 {
     memset(reserveAmmoMechColours, 0, sizeof(reserveAmmoMechColours));
-    if (!ImportInitialString(data,0x413A,reserveAmmoBuyLabel,sizeof(reserveAmmoBuyLabel))
-        || !ImportInitialString(data,0x413F,reserveAmmoSellLabel,sizeof(reserveAmmoSellLabel))) return false;
-    for (uint16_t panelIndex=0;panelIndex<=CAMPAIGN_AMMO_FAMILY_COUNT;++panelIndex)
+    memcpy(reserveAmmoBuyLabel, " BUY", sizeof(reserveAmmoBuyLabel));
+    memcpy(reserveAmmoSellLabel, "SELL", sizeof(reserveAmmoSellLabel));
+
+    /* 1090:3FC3 */
+    reserveAmmoCompatibilityPanels[0] = (MwPanelDescriptor){ 0, 0, 100, 60, 1, 1, 0, 4 };
+    reserveAmmoCompatibilityPanels[0].lines[0] = SetCaption(&reserveAmmoCompatibilityHeadings[0], 14, 12, 3, " AC 5-PKS:");
+
+    /* 1090:4010 */
+    reserveAmmoCompatibilityPanels[1] = (MwPanelDescriptor){ 0, 0, 100, 48, 1, 1, 0, 4 };
+    reserveAmmoCompatibilityPanels[1].lines[0] = SetCaption(&reserveAmmoCompatibilityHeadings[1], 14, 12, 3, "LRM 5-PKS:");
+
+    /* 1090:4041 */
+    reserveAmmoCompatibilityPanels[2] = (MwPanelDescriptor){ 0, 0, 100, 48, 1, 1, 0, 4 };
+    reserveAmmoCompatibilityPanels[2].lines[0] = SetCaption(&reserveAmmoCompatibilityHeadings[2], 14, 12, 3, "SRM 2-PKS:");
+
+    /* 1090:4077 */
+    reserveAmmoCompatibilityPanels[3] = (MwPanelDescriptor){ 0, 0, 100, 48, 1, 1, 0, 4 };
+    reserveAmmoCompatibilityPanels[3].lines[0] = SetCaption(&reserveAmmoCompatibilityHeadings[3], 14, 12, 3, "SRM 4-PKS:");
+
+    /* 1090:40A3 */
+    reserveAmmoCompatibilityPanels[4] = (MwPanelDescriptor){ 0, 0, 100, 48, 1, 1, 0, 4 };
+    reserveAmmoCompatibilityPanels[4].lines[0] = SetCaption(&reserveAmmoCompatibilityHeadings[4], 14, 12, 3, "SRM 6-PKS:");
+
+    /* 1090:40E9 */
+    reserveAmmoCompatibilityPanels[5] = (MwPanelDescriptor){ 0, 0, 100, 60, 1, 1, 0, 4 };
+    reserveAmmoCompatibilityPanels[5].lines[0] = SetCaption(&reserveAmmoCompatibilityHeadings[5], 14, 12, 3, "MACH GUN:");
+
+    /* 1090:4144 */
+    reserveAmmoShopPanel = (MwPanelDescriptor){ 50, 100, 220, 68, 14, 1, 0, 4 };
+    reserveAmmoShopPanel.lines[0] = SetCaption(&reserveAmmoShopHeading, 21, 6, 8,
+        "            BUY AMMO\r\rAMMO TYPE     COST     IN HOLD\r\r\r\r\r\r\r\r\r\r\r        WEALTH:");
+    reserveAmmoShopPanel.lines[1] = SetCaption(&reserveAmmoFamilyLabels[0], 21, 30, 3, "AC 5-PKS");
+    reserveAmmoShopPanel.lines[2] = SetCaption(&reserveAmmoFamilyLabels[1], 21, 36, 3, "LRM 5-PKS");
+    reserveAmmoShopPanel.lines[3] = SetCaption(&reserveAmmoFamilyLabels[2], 21, 42, 3, "SRM 2-PKS");
+    reserveAmmoShopPanel.lines[4] = SetCaption(&reserveAmmoFamilyLabels[3], 21, 48, 3, "SRM 4-PKS");
+    reserveAmmoShopPanel.lines[5] = SetCaption(&reserveAmmoFamilyLabels[4], 21, 54, 3, "SRM 6-PKS");
+    reserveAmmoShopPanel.lines[6] = SetCaption(&reserveAmmoFamilyLabels[5], 21, 60, 3, "MACH GUN");
+    for (unsigned i = 0; i < CAMPAIGN_AMMO_FAMILY_COUNT; ++i)
     {
-        bool shop=panelIndex==CAMPAIGN_AMMO_FAMILY_COUNT;
-        uint16_t offset=shop?0x4144:MwReadNativeWord(data,0x3F7B+panelIndex*2);
-        MwPanelDescriptor *panel=shop?&reserveAmmoShopPanel:&reserveAmmoCompatibilityPanels[panelIndex];
-        panel->x=MwReadNativeWord(data,offset);panel->y=MwReadNativeWord(data,offset+2);
-        panel->width=MwReadNativeWord(data,offset+4);panel->bottomInset=MwReadNativeWord(data,offset+6);
-        panel->lineCount=MwReadNativeWord(data,offset+8);panel->borderEnabled=MwReadNativeWord(data,offset+10);
-        panel->lineSpacing=MwReadNativeWord(data,offset+12);panel->background=MwReadNativeWord(data,offset+14);
-        if (panel->lineCount!=(shop?14:1)) return false;
-        for (uint16_t line=0;line<panel->lineCount;++line)
-        {
-            uint16_t caption=MwReadNativeWord(data,offset+16+line*2);
-            MwPanelText *display;char *text;size_t capacity;
-            if (!shop)
-            {
-                display=&reserveAmmoCompatibilityHeadings[panelIndex].display;
-                text=reserveAmmoCompatibilityHeadings[panelIndex].text;capacity=sizeof(reserveAmmoCompatibilityHeadings[panelIndex].text);
-            }
-            else if (line>=7 && line<=12)
-            {
-                display=&reserveAmmoQuantityRows[line-7].display;
-                text=reserveAmmoQuantityRows[line-7].text;capacity=sizeof(reserveAmmoQuantityRows[line-7].text);
-            }
-            else
-            {
-                MwServiceCaption *label=line==0?&reserveAmmoShopHeading:
-                    line==13?&reserveAmmoDoneLabel:&reserveAmmoFamilyLabels[line-1];
-                display=&label->display;text=label->text;capacity=sizeof(label->text);
-            }
-            if (!ImportInitialString(data,caption+5,text,capacity)) return false;
-            ImportInitialText(data,caption,display,text,0);panel->lines[line]=display;
-        }
+        reserveAmmoQuantityRows[i] = (MwReserveAmmoQuantityRow){
+            { 165, 30 + 6 * i, 3, reserveAmmoQuantityRows[i].text }, .text = "     " };
+        reserveAmmoShopPanel.lines[7 + i] = &reserveAmmoQuantityRows[i].display;
     }
-    for (uint16_t index=0;index<RESERVE_AMMO_MENU_ROWS;++index)
+    reserveAmmoShopPanel.lines[13] = SetCaption(&reserveAmmoDoneLabel, 101, 72, 3, "DONE");
+
+    /* 1090:4268 */
+    reserveAmmoShopMenu.records[0] = TextChoice(1, 71, 130, CAMPAIGN_CALLBACK_BUY_RESERVE_AMMO,
+        reserveAmmoShopPanel.lines[1], 12, 1, 0xFF, 6);
+    reserveAmmoShopMenu.records[1] = TextChoice(1, 71, 136, CAMPAIGN_CALLBACK_BUY_RESERVE_AMMO,
+        reserveAmmoShopPanel.lines[2], 0, 2, 0xFF, 7);
+    reserveAmmoShopMenu.records[2] = TextChoice(1, 71, 142, CAMPAIGN_CALLBACK_BUY_RESERVE_AMMO,
+        reserveAmmoShopPanel.lines[3], 1, 3, 0xFF, 8);
+    reserveAmmoShopMenu.records[3] = TextChoice(1, 71, 148, CAMPAIGN_CALLBACK_BUY_RESERVE_AMMO,
+        reserveAmmoShopPanel.lines[4], 2, 4, 0xFF, 9);
+    reserveAmmoShopMenu.records[4] = TextChoice(1, 71, 154, CAMPAIGN_CALLBACK_BUY_RESERVE_AMMO,
+        reserveAmmoShopPanel.lines[5], 3, 5, 0xFF, 10);
+    reserveAmmoShopMenu.records[5] = TextChoice(1, 71, 160, CAMPAIGN_CALLBACK_BUY_RESERVE_AMMO,
+        reserveAmmoShopPanel.lines[6], 4, 12, 0xFF, 11);
+    reserveAmmoShopMenu.records[6] = TextChoice(1, 215, 130, CAMPAIGN_CONTINUE_SELL_RESERVE_AMMO,
+        reserveAmmoShopPanel.lines[7], 12, 7, 0, 0xFF);
+    reserveAmmoShopMenu.records[7] = TextChoice(1, 215, 136, CAMPAIGN_CONTINUE_SELL_RESERVE_AMMO,
+        reserveAmmoShopPanel.lines[8], 6, 8, 1, 0xFF);
+    reserveAmmoShopMenu.records[8] = TextChoice(1, 215, 142, CAMPAIGN_CONTINUE_SELL_RESERVE_AMMO,
+        reserveAmmoShopPanel.lines[9], 7, 9, 2, 0xFF);
+    reserveAmmoShopMenu.records[9] = TextChoice(1, 215, 148, CAMPAIGN_CONTINUE_SELL_RESERVE_AMMO,
+        reserveAmmoShopPanel.lines[10], 8, 10, 3, 0xFF);
+    reserveAmmoShopMenu.records[10] = TextChoice(1, 215, 154, CAMPAIGN_CONTINUE_SELL_RESERVE_AMMO,
+        reserveAmmoShopPanel.lines[11], 9, 11, 4, 0xFF);
+    reserveAmmoShopMenu.records[11] = TextChoice(1, 215, 160, CAMPAIGN_CONTINUE_SELL_RESERVE_AMMO,
+        reserveAmmoShopPanel.lines[12], 10, 12, 5, 0xFF);
+    reserveAmmoShopMenu.records[12] = TextChoice(1, 151, 172, CAMPAIGN_CONTINUE_MECH_COMPLEX,
+        reserveAmmoShopPanel.lines[13], 5, 6, 0xFF, 0xFF);
+}
+
+static void InitializeContractsUi(void)
+{
+    memcpy(submitContractCaption, "SUBMIT", sizeof(submitContractCaption));
+    memcpy(acceptContractCaption, "ACCEPT", sizeof(acceptContractCaption));
+    memcpy(contractNarrative,
+        "\r       MERCENARY CONTRACT\r\r THIS AGREEMENT BETWEEN\rHOUSE         AND "
+        "BLAZING ACES\rOUTLINES THE CONTRACT FOR\r\rON THE         PLANET OF\r\rTHE "
+        "ESTIMATED ENEMY FORCE\rIS    HEAVY,    MEDIUM AND\r   LIGHT MECHS.\r\r        "
+        "WILL PAY      K C-BILLS\rAND     % OF ALL CONFISCATED\rEQUIPMENT WITH     % "
+        "PAYABLE\rIMMEDIATELY.\r\rDATED", sizeof(contractNarrative));
+    memcpy(noContractsText, "\r\rNO CONTRACTS ARE AVAILABLE\rAT THIS TIME.", sizeof(noContractsText));
+    memcpy(negotiationTerminatedText,
+        "\r\rYOUR OFFER IS UNACCEPTABLE!\rALL NEGOTIOATIONS ARE HEREBY\rTERMINATED.", sizeof(negotiationTerminatedText));
+    memcpy(contractAcceptedText, "YOUR CONTRACT IS ACCEPTED.", sizeof(contractAcceptedText));
+    memcpy(houseContractRefusalText,
+        "\r\rBECAUSE OF YOUR MANY ACTIONS\rAGAINST OUR HOLDINGS WE HAVE NO\rDESIRE TO DO "
+        "BUSINESS WITH YOU.", sizeof(houseContractRefusalText));
+    memcpy(commanderNeedsMechText,
+        "GOING INTO BATTLE WITHOUT A MECH\rIS A SURE WAY TO DIE.", sizeof(commanderNeedsMechText));
+    memcpy(assignedMechUnreadyText,
+        "IT'S DIFFICULT TO WIN A BATTLE\rWITH A NONFUNCTIONAL MECH.", sizeof(assignedMechUnreadyText));
+    memcpy(contractCancelledText,
+        "YOUR CONTRACT HAS BEEN CANCELED.\rCOME BACK WHEN YOU'RE SERIOUS\rABOUT FIGHTING.", sizeof(contractCancelledText));
+
+    /* 1090:4822 */
+    contractOfficePanel = (MwPanelDescriptor){ 90, 150, 140, 16, 2, 1, 8, 4 };
+    contractOfficePanel.lines[0] = SetCaption(&contractOfficeLabels[0], 10, 10, 3, "REQUEST MISSION");
+    contractOfficePanel.lines[1] = SetCaption(&contractOfficeLabels[1], 10, 20, 3, "     LEAVE");
+
+    /* 1090:486F */
+    contractOfficeMenu.records[0] = TextChoice(1, 100, 160, CAMPAIGN_CONTINUE_REQUEST_MISSION_OFFER,
+        contractOfficePanel.lines[0], 1, 1, 0xFF, 0xFF);
+    contractOfficeMenu.records[1] = TextChoice(1, 100, 170, CAMPAIGN_CONTINUE_PLANET_HUB,
+        contractOfficePanel.lines[1], 0, 0, 0xFF, 0xFF);
+
+    /* 1090:49DE */
+    contractActionsPanel = (MwPanelDescriptor){ 0, 185, 140, 0, 3, 0, 0, 1 };
+    contractActionsPanel.lines[0] = SetCaption(&contractActionLabels[0], 55, 0, 3, "ACCEPT");
+    contractActionsPanel.lines[1] = SetCaption(&contractActionLabels[1], 143, 0, 3, "NEXT");
+    contractActionsPanel.lines[2] = SetCaption(&contractActionLabels[2], 217, 0, 3, "LEAVE");
+
+    /* 1090:4A15 */
+    contractActionsMenu.records[0] = TextChoice(1, 55, 185, CAMPAIGN_CONTINUE_NEGOTIATE_CONTRACT,
+        contractActionsPanel.lines[0], 5, 3, 5, 1);
+    contractActionsMenu.records[1] = TextChoice(1, 143, 185, CAMPAIGN_CONTINUE_NEXT_MISSION_OFFER,
+        contractActionsPanel.lines[1], 5, 3, 0, 2);
+    contractActionsMenu.records[2] = TextChoice(1, 217, 185, CAMPAIGN_CONTINUE_CONTRACT_OFFICE,
+        contractActionsPanel.lines[2], 5, 3, 1, 3);
+    contractActionsMenu.records[3] = (MwUiRecord){ 1, 0, 148, 130, CAMPAIGN_CONTINUE_REQUEST_PAYMENT, 2, NULL, NULL, 0, 4, 2, 4 };
+    contractActionsMenu.records[4] = (MwUiRecord){ 1, 0, 44, 138, CAMPAIGN_CONTINUE_REQUEST_SALVAGE, 2, NULL, NULL, 3, 5, 3, 5 };
+    contractActionsMenu.records[5] = (MwUiRecord){ 1, 0, 132, 146, CAMPAIGN_CONTINUE_REQUEST_ADVANCE, 2, NULL, NULL, 4, 0, 4, 0 };
+}
+
+static void InitializeTravelUi(void)
+{
+    hiredTransportReverseTerminator = 0xFFFF;
+    static const uint16_t transport[] = {
+        4, 5, 6, 4, 5, 6, 4, 5, 6, 4, 5, 6,
+        4, 5, 6, 4, 5, 6, 3, 2, 3, 2, 3, 2,
+        1, 2, 1, 2, 1, 1, 1, 1, 1, 0xFFFF
+    };
+    memcpy(hiredTransportFrames, transport, sizeof(transport));
+    static const uint16_t dropShip[] = {
+        23, 24, 25, 24, 23, 24, 25, 24, 23, 24, 25, 24,
+        23, 24, 25, 24, 23, 25, 23, 24, 23, 0xFFFF
+    };
+    memcpy(dropShipTravelFrames, dropShip, sizeof(dropShip));
+    static const char houseNames[][0x10] = { " HOUSE KURITA", "HOUSE STEINER", " HOUSE MARIK ", "  HOUSE LIAO ", " HOUSE DAVION" };
+    memcpy(travelHouseSearchNames, houseNames, sizeof(houseNames));
+    static const char landscapes[][9] = { "DESERT", "TROPICAL", "ICE" };
+    memcpy(travelLandscapeLabels, landscapes, sizeof(landscapes));
+    memcpy(travelPopulationSuffix, ",000,000", sizeof(travelPopulationSuffix));
+    memcpy(travelInsufficientFundsText, "YOU DON'T HAVE ENOUGH\rMONEY TO GO THERE!", sizeof(travelInsufficientFundsText));
+
+    /* 1090:5C35 */
+    travelDestinationHeaderPanel = (MwPanelDescriptor){ 9, 7, 280, 0, 2, 0, 0, 3 };
+    /* 5FEF writes 5C4E, also used by the first map choice. */
+    memcpy(travelDestinationName, "                  ", sizeof("                  "));
+    travelDestinationHeaderLabels[0].display = (MwPanelText){ 1, 1, 2, travelDestinationName };
+    travelDestinationHeaderPanel.lines[0] = &travelDestinationHeaderLabels[0].display;
+    travelDestinationHeaderPanel.lines[1] = SetCaption(&travelDestinationHeaderLabels[1], 197, 1, 2, "POP:");
+
+    /* 1090:5BF9 */
+    travelCostPanel = (MwPanelDescriptor){ 258, 147, 52, 0, 1, 0, 0, 1 };
+    travelCostPanel.lines[0] = SetCaption(&travelCostLabel, 0, 0, 2, "TRAVEL");
+
+    /* 1090:5C75 */
+    travelBrowsePanel = (MwPanelDescriptor){ 254, 166, 82, 0, 1, 0, 0, 1 };
+    travelBrowsePanel.lines[0] = SetCaption(&travelBrowseLabel, 0, 0, 2, "PLANETS");
+
+    /* 1090:5C17 */
+    travelConfirmPanel = (MwPanelDescriptor){ 258, 185, 52, 0, 1, 0, 0, 1 };
+    travelConfirmPanel.lines[0] = SetCaption(&travelConfirmLabel, 0, 0, 2, "CANCEL");
+
+    /* 1090:5B8C */
+    travelMapMenu.records[0] = TextChoice(1, 10, 8, CAMPAIGN_CONTINUE_SEARCH_PLANET,
+        travelDestinationHeaderPanel.lines[0], 3, 1, 4, 0xFF);
+    travelMapMenu.records[1] = TextChoice(1, 258, 147, CAMPAIGN_CONTINUE_CONFIRM_TRAVEL,
+        travelCostPanel.lines[0], 0, 2, 4, 0xFF);
+    travelMapMenu.records[2] = TextChoice(1, 254, 166, CAMPAIGN_CONTINUE_OPEN_HOUSE_BROWSER,
+        travelBrowsePanel.lines[0], 1, 3, 4, 0xFF);
+    travelMapMenu.records[3] = TextChoice(1, 258, 185, CAMPAIGN_CONTINUE_PLANET_HUB,
+        travelConfirmPanel.lines[0], 2, 0, 4, 0xFF);
+    travelMapMenu.records[4] = TextChoice(1, 0, 0, 0, NULL, 0xFF, 0xFF, 0xFF, 0xFF);
+
+    /* 1090:5A0D */
+    travelHouseBrowserPanel = (MwPanelDescriptor){ 126, 60, 68, 16, 7, 1, 6, 1 };
+    travelHouseBrowserPanel.lines[0] = SetCaption(&travelHouseBrowserLabels[0], 14, 8, 8, "HOUSES");
+    travelHouseBrowserPanel.lines[1] = SetCaption(&travelHouseBrowserLabels[1], 14, 18, 3, "KURITA");
+    travelHouseBrowserPanel.lines[2] = SetCaption(&travelHouseBrowserLabels[2], 14, 26, 3, "STEINER");
+    travelHouseBrowserPanel.lines[3] = SetCaption(&travelHouseBrowserLabels[3], 14, 34, 3, "MARIK");
+    travelHouseBrowserPanel.lines[4] = SetCaption(&travelHouseBrowserLabels[4], 14, 42, 3, "LIAO");
+    travelHouseBrowserPanel.lines[5] = SetCaption(&travelHouseBrowserLabels[5], 14, 50, 3, "DAVION");
+    travelHouseBrowserPanel.lines[6] = SetCaption(&travelHouseBrowserLabels[6], 14, 58, 3, "DONE");
+
+    /* 1090:5A7B */
+    travelHouseBrowserMenu.records[0] = TextChoice(1, 140, 78, CAMPAIGN_CONTINUE_HOUSE_PLANET_LIST,
+        travelHouseBrowserPanel.lines[1], 5, 1, 0xFF, 0xFF);
+    travelHouseBrowserMenu.records[1] = TextChoice(1, 140, 86, CAMPAIGN_CONTINUE_HOUSE_PLANET_LIST,
+        travelHouseBrowserPanel.lines[2], 0, 2, 0xFF, 0xFF);
+    travelHouseBrowserMenu.records[2] = TextChoice(1, 140, 94, CAMPAIGN_CONTINUE_HOUSE_PLANET_LIST,
+        travelHouseBrowserPanel.lines[3], 1, 3, 0xFF, 0xFF);
+    travelHouseBrowserMenu.records[3] = TextChoice(1, 140, 102, CAMPAIGN_CONTINUE_HOUSE_PLANET_LIST,
+        travelHouseBrowserPanel.lines[4], 2, 4, 0xFF, 0xFF);
+    travelHouseBrowserMenu.records[4] = TextChoice(1, 140, 110, CAMPAIGN_CONTINUE_HOUSE_PLANET_LIST,
+        travelHouseBrowserPanel.lines[5], 3, 5, 0xFF, 0xFF);
+    travelHouseBrowserMenu.records[5] = TextChoice(1, 140, 118, CAMPAIGN_CONTINUE_CLOSE_HOUSE_BROWSER,
+        travelHouseBrowserPanel.lines[6], 4, 0, 0xFF, 0xFF);
+
+    /* 1090:54E4 */
+    travelHousePlanetPanel = (MwPanelDescriptor){ 50, 30, 220, 103, 32, 1, 0, 1 };
+    travelHousePlanetPanel.lines[0] = SetCaption(&travelHouseSearchCaption, 65, 8, 8, "                 ");
+    for (unsigned row = 0; row < TRAVEL_PLANET_ROWS_PER_HOUSE; ++row)
+        travelHousePlanetPanel.lines[row + 1] = SetCaption(&travelHousePlanetRows[row],
+            row < 15 ? 14 : 122, 24 + 8 * (row % 15), 3, "                 ");
+    travelHousePlanetPanel.lines[31] = SetCaption(&travelHousePlanetCancelLabel, 95, 152, 3, "CANCEL");
+
+    /* 1090:5809 */
+    /* Two columns of fifteen. Both end at Cancel, which goes back to
+     * the bottom or top of the left column. */
+    for (unsigned row = 0; row < TRAVEL_PLANET_ROWS_PER_HOUSE; ++row)
     {
-        const uint8_t *encoded=data+0x4268+index*CAMPAIGN_UI_RECORD_BYTES;
-        MwUiRecord *record=&reserveAmmoShopRecords[index];
-        record->enabled=encoded[0];record->textRecord=encoded[1];
-        record->x=MwReadNativeWord(encoded,2);record->y=MwReadNativeWord(encoded,4);
-        record->activateCodeOffset=MwReadNativeWord(encoded,6);record->pictureIndex=0;
-        MwPanelText *caption=index<6?&reserveAmmoFamilyLabels[index].display:
-            index<12?&reserveAmmoQuantityRows[index-6].display:&reserveAmmoDoneLabel.display;
-        record->text=caption->text;record->textColour=&caption->colour;
-        record->upRecordIndex=encoded[10];record->downRecordIndex=encoded[11];
-        record->leftRecordIndex=encoded[12];record->rightRecordIndex=encoded[13];
+        bool left = row < 15;
+        unsigned line = row % 15;
+        travelHousePlanetMenu.records[row] = TextChoice(1, left ? 64 : 172, 54 + 8 * line,
+            CAMPAIGN_CONTINUE_SELECT_HOUSE_PLANET,
+        travelHousePlanetPanel.lines[row + 1], line ? row - 1 : 30,
+            line == 14 ? 30 : row + 1, left ? 0xFF : row - 15, left ? row + 15 : 0xFF);
     }
-    return true;
+    travelHousePlanetMenu.records[30] = TextChoice(1, 145, 182, CAMPAIGN_CONTINUE_RETURN_TO_HOUSE_BROWSER,
+        travelHousePlanetPanel.lines[31], 14, 0, 0xFF, 0xFF);
+}
+
+void MwInitializeCampaignUi(void)
+{
+    uiMenu = NULL;
+    repairQuoteDamage = NULL;
+    InitializeIntroUi();
+    InitializeSettlementUi();
+    InitializeHubUi();
+    InitializePersonnelUi();
+    InitializeMechComplexUi();
+    InitializeRepairsUi();
+    InitializeMarketUi();
+    InitializeReserveAmmoUi();
+    InitializeContractsUi();
+    InitializeTravelUi();
+    MwInitializeCampaignOptions();
+}
+
+bool MwImportCampaignInitialData(const uint8_t *data, size_t byteCount)
+{
+    if (!data || byteCount < NATIVE_SEGMENT_BYTE_COUNT) return false;
+    MwInitializeCampaignStartup();
+    MwInitializeCampaignEconomy();
+    MwInitializeCampaignUi();
+
+    /* Only the event directories, choice records and scripts still need 1090. */
+    campaignEventClass = currentEventId = dispatchedEventCount = 0;
+    eventConditionResult = eventCombineWithAnd = 0;
+    eventScheduledMonthScratch = eventExpirySubmonthScratch = eventScheduledYearScratch = 0;
+    planetArrivalEventsPending = campaignRestartPending = 0;
+    eventChoiceCount = eventTextRowCount = 0;
+    eventChoiceSavedFontIndex = 0;
+    return MwImportCampaignEventData(data, byteCount);
 }

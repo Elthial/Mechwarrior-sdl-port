@@ -272,11 +272,10 @@ bool MwHostLoadCampaignInitialData(const char *executablePath)
         +(CAMPAIGN_DATA_SEGMENT-ORIGINAL_LOAD_SEGMENT)*MZ_PARAGRAPH_BYTES;
     data=calloc(CAMPAIGN_DATA_BYTES,1);
     if (!data) goto finished;
-    /* Remaining 1090 UI, text and event data retain their near offsets.
-     * Skip the reconstructed startup, distance, planet, mission and pilot
-     * records. The separate event text segment begins at A150. */
+    /* Only event choices, dispatch tables, event lists and scripts remain.
+     * The intervening notifications and the live campaign state are C data. */
     static const struct { uint16_t first,end; } ranges[] = {
-        {0x0F77,0x4CE6}, {0x54D0,0x655C}, {0x8FF4,0x911D}, {0x9C39,0xA150}
+        {0x5CF4,0x5E62}, {0x5E78,0x5EA0}, {0x6067,0x655C}
     };
     for (size_t i=0;i<sizeof(ranges)/sizeof(ranges[0]);++i)
     {

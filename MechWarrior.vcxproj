@@ -61,6 +61,7 @@ MECHWARRIOR_TIMING_CONFIG=$(ProjectDir)MechWarrior.ini</LocalDebuggerEnvironment
     <ClInclude Include="src\include\mechwarrior\campaign_state.h" />
     <ClInclude Include="src\include\mechwarrior\campaign_travel.h" />
     <ClInclude Include="src\include\mechwarrior\campaign_ui.h" />
+    <ClInclude Include="src\Original\Memory\MW_MAIN_1090_UI.h" />
     <ClInclude Include="src\include\mechwarrior\campaign.h" />
     <ClInclude Include="src\include\mechwarrior\combat_ballistics.h" />
     <ClInclude Include="src\include\mechwarrior\combat_cockpit.h" />
