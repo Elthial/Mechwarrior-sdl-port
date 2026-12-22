@@ -1,6 +1,7 @@
 #ifndef MECHWARRIOR_DOS_FILES_H
 #define MECHWARRIOR_DOS_FILES_H
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 /* INT21 file boundary: true means Carry set; AX output is count/handle/error. */
@@ -22,5 +23,6 @@ extern MwDosFileCalls mwDosFiles;
 extern void (*mwHostValidateFileDestination)(const uint8_t *buffer,uint16_t bytesRead);
 bool MwHostSetOriginalGameDirectory(const char *directory);
 bool MwHostSetCampaignSaveDirectory(const char *directory);
+bool MwHostDosPath(char *path, size_t capacity, const char *directory, const char *filename, bool lookupResource);
 void MwHostCloseProcessFiles(void);
 #endif

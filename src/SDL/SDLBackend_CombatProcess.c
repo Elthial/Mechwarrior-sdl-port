@@ -1,4 +1,5 @@
 #include "SDLBackend.h"
+#include "mechwarrior/dos_files.h"
 #include "mechwarrior/launcher.h"
 #include "mechwarrior/combat_installation.h"
 #include "mechwarrior/combat_startup.h"
@@ -110,11 +111,8 @@ uint16_t MwSdlCombatDosAllocationCount(void)
 }
 static FILE *OpenStream(const char *filename,const char *mode)
 {
-    /* Original resources are flat installation files. Never change the shared
-     * working directory or let a native filename escape the installation. */
-    if (!filename[0] || strpbrk(filename,"/\\:")) return NULL;
     char path[4096];
-    if (snprintf(path,sizeof(path),"%s/%s",gameDirectory,filename)>=(int)sizeof(path)) return NULL;
+    if (!MwHostDosPath(path, sizeof(path), gameDirectory, filename, mode[0]=='r')) return NULL;
     return fopen(path,mode);
 }
 static int16_t CloseHandle(uint16_t handle)

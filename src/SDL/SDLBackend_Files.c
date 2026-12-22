@@ -8,7 +8,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <ctype.h>
 #if defined(_WIN32)
 #include <io.h>
 #else
@@ -49,17 +48,80 @@ static uint16_t HostGetDosFileError(void)
     if (errno == EMFILE) return DOS_ERROR_TOO_MANY_FILES;
     return DOS_ERROR_ACCESS_DENIED;
 }
+
+static char DosUpper(char c)
+{
+    return c >= 'a' && c <= 'z' ? (char)(c - 'a' + 'A') : c;
+}
+static bool SameDosName(const char *left, const char *right)
+{
+    while (*left && *right)
+    {
+        if (DosUpper(*left++) != DosUpper(*right++)) return false;
+    }
+    return *left == *right;
+}
+
+/* Only the leaf is a DOS name. Keep the configured host directory verbatim
+ * and never redirect a create or truncate to a different spelling. */
+bool MwHostDosPath(char *path, size_t capacity, const char *directory, const char *filename, bool lookupResource)
+{
+    if (!*filename || strpbrk(filename, "/\\:") || !strcmp(filename, ".") || !strcmp(filename, ".."))
+    {
+        errno = EACCES;
+        return false;
+    }
+    int length = snprintf(path, capacity, "%s%s%s", directory, *directory ? "/" : "", filename);
+    if (length < 0 || (size_t)length >= capacity)
+    {
+        errno = ENOTDIR;
+        return false;
+    }
+#if defined(_WIN32)
+    (void)lookupResource; /* The Windows CRT already handles case-insensitive opens. */
+#else
+    if (!lookupResource) return true;
+    struct stat attributes;
+    if (stat(path, &attributes) != 0)
+    {
+        if (errno != ENOENT) return false;
+        DIR *entries = opendir(*directory ? directory : ".");
+        if (!entries) return false;
+        char *leaf = path + length - strlen(filename);
+        struct dirent *entry;
+        bool found = false;
+        while ((entry = readdir(entries)) != NULL)
+        {
+            if (!SameDosName(filename, entry->d_name)) continue;
+            /* Break ties consistently across filesystem enumeration orders. */
+            if (found && strcmp(leaf, entry->d_name) <= 0) continue;
+            /* ASCII folding preserves the checked byte length. */
+            strcpy(leaf, entry->d_name);
+            found = true;
+        }
+        closedir(entries);
+        if (!found) { errno = ENOENT; return false; }
+        if (stat(path, &attributes) != 0) return false;
+    }
+    if (!S_ISREG(attributes.st_mode))
+    {
+        errno = EACCES;
+        return false;
+    }
+#endif
+    return true;
+}
+
 static bool HostOpenFileReadWrite(const char *filename, uint16_t *handleOrError)
 {
     char path[HOST_PATH_BYTES];
     size_t length=strlen(filename);
-    bool saveFile=length>=4 && strcmp(filename+length-4,".GAM")==0;
+    bool saveFile=length>=4 && SameDosName(filename+length-4,".GAM");
     const char *directory=saveFile?campaignSaveDirectory:originalGameDirectory;
-    if (saveFile && (!directory[0] || strpbrk(filename,"/\\:")))
+    if (saveFile && !directory[0])
     {*handleOrError=DOS_ERROR_ACCESS_DENIED;return true;} /* Confined host DOS save mount. */
-    if (snprintf(path, sizeof(path), "%s%s%s", directory,
-        directory[0] ? "/" : "", filename) >= (int)sizeof(path))
-    { *handleOrError = DOS_ERROR_PATH_NOT_FOUND; return true; }
+    if (!MwHostDosPath(path, sizeof(path), directory, filename, !saveFile))
+    { *handleOrError = HostGetDosFileError(); return true; }
     for (uint16_t handle = DOS_FIRST_FILE_HANDLE; handle < DOS_FILE_HANDLE_COUNT; ++handle)
     {
         if (fileStreams[handle] != NULL) continue;
@@ -141,8 +203,8 @@ static bool HostAcceptSaveName(const char *name)
     const char *dot=strrchr(name,'.');
     if (!dot || dot==name || dot-name>8 || strchr(name,'.')!=dot || strlen(dot)!=4
         || strpbrk(name," /\\:*?\"<>|")) return false;
-    if (toupper((unsigned char)dot[1])!='G' || toupper((unsigned char)dot[2])!='A' || toupper((unsigned char)dot[3])!='M') return false;
-    for (size_t i=0;i<=strlen(name);++i) dtaFilename[i]=(char)toupper((unsigned char)name[i]);
+    if (!SameDosName(dot,".GAM")) return false;
+    for (size_t i=0;i<=strlen(name);++i) dtaFilename[i]=DosUpper(name[i]);
     return true;
 }
 static bool HostFindNextSave(void)
