@@ -131,8 +131,6 @@ void BtechUpdateUnitHeatEffects(void);
 void BtechRechargeJumpCharge(void);
 extern uint16_t specialAssaultMode;
 extern uint16_t randomStateWords[COMBAT_RANDOM_WORDS],randomWriteIndex,randomAddendIndex;
-/* Actual installation IO boundary; no retained304E byte image. */
-bool BtechImportMechInitialData(const uint8_t *data,size_t byteCount);
 void BtechIncreaseTemplateLegIntegrity(void);
 void BtechInitializeMechConditionFromTemplate(BtechMechState *mech,uint16_t templateIndex);
 BtechMechState *BtechClaimFreeMechStateSlot(uint16_t friendlySlots);

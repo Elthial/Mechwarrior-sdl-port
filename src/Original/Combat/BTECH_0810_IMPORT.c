@@ -1,5 +1,7 @@
 #include "mechwarrior/port_diagnostics.h"
 #include "mechwarrior/combat_import.h"
+#include "mechwarrior/combat_input.h"
+#include "mechwarrior/combat_cockpit.h"
 #include "mechwarrior/combat_scene.h"
 #include "mechwarrior/combat_world.h"
 #include "mechwarrior/combat_platform.h"
@@ -198,10 +200,10 @@ uint16_t BtechIsMechOperational(const BtechMechState *mech)
         || (mech->lifeSupportHits<0x8000 && mech->lifeSupportHits>=COMBAT_LIFE_SUPPORT_HIT_LIMIT)
         || mech->cockpitDisabled || !mech->currentInternalStructure[COMBAT_BODY_LEFT_LEG]
         || !mech->currentInternalStructure[COMBAT_BODY_RIGHT_LEG]) return 0;
-    /* Initial1E84 calls2C40 BEFORE setting7752=D334. Near0000 is NOT a host
-     * null dereference: its+0051 reads an authored304E WORD. Retain that owner
-     * until actual control records are selected; never invent a zeroed Mech. */
-    uint16_t movementMode=activeUnitControl?activeUnitControl->movementMode:startupControlMovementAlias;
+    /* 4142. During the initial 2C40, BX is still zero. DS:0051 spans
+     * the high byte of the termination flag and the first zoom character. */
+    uint16_t movementMode=activeUnitControl?activeUnitControl->movementMode:
+        (uint16_t)((terminationFlag>>8)|((uint16_t)(uint8_t)zoomLabel[0]<<8));
     if (movementMode==COMBAT_MOVEMENT_FALLEN
         && (!mech->actuatorCondition[COMBAT_BODY_LEFT_LEG] || !mech->actuatorCondition[COMBAT_BODY_RIGHT_LEG])) return 0;
     return 1;

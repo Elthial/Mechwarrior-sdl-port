@@ -123,10 +123,9 @@ bool BtechImportCockpitInitialData(const uint8_t *data,size_t bytes)
         if (offset<0x23EA || offset>=0x2406 || !memchr(data+offset,0,0x2406-offset)) return false;
         radarRangeLabels[range]=radarRangeText+offset-0x23EA;
     }
-    memcpy(zoomLabel,data+0x0052,sizeof(zoomLabel));
     memcpy(automaticWeaponsLabel,data+0x0059,sizeof(automaticWeaponsLabel));
     memcpy(reactorShutdownText,data+0x005D,sizeof(reactorShutdownText));
-    if (zoomLabel[6] || automaticWeaponsLabel[3] || reactorShutdownText[24]) return false;
+    if (automaticWeaponsLabel[3] || reactorShutdownText[24]) return false;
     memcpy(subsystemLampLabels,data+0x23BE,sizeof(subsystemLampLabels));
     for (uint16_t label=0;label<4;++label) if (subsystemLampLabels[label][1]) return false;
     for (uint16_t word=0;word<14;++word) subsystemLampColourTables.words[word]=MwReadNativeWord(data,0x23CE +word*2);

@@ -126,6 +126,7 @@ void BtechInitializeFreshStartupOwners(void)
 {
     InitializePlatformState();
     terminationFlag=0;
+    memcpy(zoomLabel,"ZOOM X",sizeof(zoomLabel)); /* 0052 overlaps the initial movement read at 0051. */
     combatInputReplayMode=combatInputReplayCancelLatched=0;
     combatInputReplayFilename=NULL;
     combatDispatchState=COMBAT_SCREEN_COCKPIT;

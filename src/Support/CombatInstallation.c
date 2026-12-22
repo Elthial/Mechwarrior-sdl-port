@@ -287,11 +287,10 @@ bool BtechHostLoadInitialData(const char *executablePath)
     BtechHostDiscardChildData();
     BtechInitializeFreshRuntimeOwners();
     BtechInitializeFreshStartupOwners();
-    BtechInitializeFreshMechOwners(data);
-    BtechInitializeFreshWorldOwners(data);
+    BtechInitializeFreshMechOwners();
+    BtechInitializeFreshWorldOwners();
     BtechInitializeFreshSceneOwners();
-    loaded=BtechImportCombatStageInitialData(data,0x10000)
-        && BtechImportWorldInitialData(data,0x10000,image+BTECH_GEOMETRY_IMAGE_OFFSET,BTECH_IMAGE_BYTES-BTECH_GEOMETRY_IMAGE_OFFSET)
+    loaded=BtechImportWorldInitialData(data,0x10000,image+BTECH_GEOMETRY_IMAGE_OFFSET,BTECH_IMAGE_BYTES-BTECH_GEOMETRY_IMAGE_OFFSET)
         && BtechImportSoundInitialData(data,0x10000)
         && BtechImportToneInitialData(data,0x10000,image+BTECH_TONE_IMAGE_OFFSET,BTECH_IMAGE_BYTES-BTECH_TONE_IMAGE_OFFSET)
         && BtechImportVideoInitialData(data,0x10000)

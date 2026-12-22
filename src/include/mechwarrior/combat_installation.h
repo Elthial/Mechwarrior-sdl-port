@@ -14,8 +14,8 @@ bool BtechDecodeInstallationImage(const uint8_t *packed,size_t packedBytes,uint8
 size_t BtechInstallationPackedBytes(size_t fileBytes); /* 0 if no known revision has this size */
 bool BtechHostLoadInitialData(const char *executablePath);
 /* Host EXEC/CRT data projections, NOT additional native game procedures. */
-void BtechInitializeFreshMechOwners(const uint8_t *data);
-void BtechInitializeFreshWorldOwners(const uint8_t *data);
+void BtechInitializeFreshMechOwners(void);
+void BtechInitializeFreshWorldOwners(void);
 void BtechInitializeFreshStartupOwners(void);
 void BtechInitializeFreshRuntimeOwners(void);
 void BtechHostDiscardChildData(void);
