@@ -25,7 +25,9 @@ static uint32_t Mode0dColour(uint8_t code)
 }
 void MwSdlSetVideoMode(uint8_t mode)
 {
-    if (mode!=3 && mode!=EGA_BIOS_MODE_320X200) MwSdlFail("Unsupported video mode");
+    /* MW_MAIN 081B:02D0 calls 02EE before the first mode save on startup
+     * failure. 1090:0B5F is still zero, the BIOS 40-column text mode. */
+    if (mode!=0 && mode!=3 && mode!=EGA_BIOS_MODE_320X200) MwSdlFail("Unsupported video mode");
     videoMode=mode;
     if (mode==EGA_BIOS_MODE_320X200)
     {

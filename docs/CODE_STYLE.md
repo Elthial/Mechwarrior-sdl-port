@@ -10,6 +10,9 @@ and gameplay decisions rather than replacing them with a new engine.
   procedure provenance comments where they help compare the implementation.
 - Define shared state once in its owning source file. Declare it in the relevant
   header under `src/include/mechwarrior`; make genuinely private state static.
+- Initialize reconstructed tables in C at the original lifetime boundary.
+  Keep DOS program names as dispatch identities and arguments. Never resolve
+  them through the resource directory or require an executable import step.
 - Use ordinary typed structures, arrays and references. Do not substitute a
   generic DOS-memory registry or address-switch accessor for a known record.
   Proven parallel arrays and explicit field-copy loops are valid recovered C;

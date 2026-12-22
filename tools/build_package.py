@@ -65,7 +65,7 @@ def package(root, build, sdl, output, label):
         shutil.copy2(source, notices / (prefix + source.name))
     (stage / "README.txt").write_text(
         "MechWarrior (1989) experimental SDL preservation port\n\n"
-        "An original game installation is required and is not included.\n"
+        "Supply the original game resources. You can omit all DOS executables.\n"
         "No game data, saves or MT-32 ROMs are included.\n"
         "Keep the configuration and shared libraries beside the executable.\n"
         "Run from a writable directory with: mechwarrior <game-directory> [capture-directory]\n"

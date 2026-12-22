@@ -14,7 +14,10 @@ Linux requires compatible system C/C++ runtime, desktop and audio libraries.
 
 Packages contain the executable, MechWarrior.ini, runtime libraries and notices.
 No original game installation, saves or synthesizer ROMs are packaged. Run from
-a writable directory, supplying your original installation as the first argument.
+a writable directory, supplying the [resource directory](ORIGINAL_GAME.md) as
+the first argument. Verify the extracted package with all DOS programs omitted.
+Check save, restore, deployment, combat return and a second deployment using
+a private copy. A missing font should still produce the original error.
 
 Before tagging, integrate the strict-C fixes from PR #1 (or equivalent) and
 require both platform builds to pass. Their packaged startup checks establish
