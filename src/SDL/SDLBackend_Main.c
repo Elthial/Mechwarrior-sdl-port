@@ -14,7 +14,6 @@
 
 static uint8_t *resourceAllocations[8];
 static uint16_t allocationCount;
-static char installationDirectory[4096];
 static bool initialized;
 
 static void ReleaseChildResources(void)
@@ -30,13 +29,8 @@ static bool ExecuteChild(const char *filename,const MwCampaignLaunch *launch,uin
 {
     if (!strcmp(filename,launcherCombatFilename))
     {
-        char path[4096];
-        if (!MwHostDosPath(path,sizeof(path),installationDirectory,filename,true)) return true;
-        FILE *file=fopen(path,"rb");
-        if (!file) return true;
-        if (fclose(file)!=0) return true;
         ReleaseChildResources();
-        return MwSdlExecuteCombatChild(path,launch,audioCode,exitCode);
+        return MwSdlExecuteCombatChild(launch,audioCode,exitCode);
     }
     if (strcmp(filename,launcherCampaignFilename)) MwSdlFail("Unknown launcher child executable");
     /* The campaign name identifies the resident EXEC target. Keep input,
@@ -110,8 +104,7 @@ static void UnsupportedCampaignCall(uint16_t codeOffset)
 }
 bool MwSdlInitialize(const char *gameDirectory,const char *captureDirectory)
 {
-    if (initialized || strlen(gameDirectory)>=sizeof(installationDirectory)) return false;
-    strcpy(installationDirectory,gameDirectory);
+    if (initialized) return false;
     MwInitializeCampaignData();
     if (!MwHostSetOriginalGameDirectory(gameDirectory)) return false;
     MwInitializeResidentLauncher();

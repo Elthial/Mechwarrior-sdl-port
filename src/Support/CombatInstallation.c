@@ -10,9 +10,7 @@
 #include "mechwarrior/combat_render.h"
 #include "mechwarrior/combat_pose.h"
 #include "mechwarrior/combat_scene.h"
-#include "mechwarrior/native_address.h"
 #include <stdlib.h>
-#include <string.h>
 
 void (*btechHostReleaseChildDosAllocations)(void);
 
@@ -152,138 +150,10 @@ void BtechHostDiscardChildData(void)
     BtechHostDiscardNearHeap();
 }
 
-/* Known BTECH.EXE revisions. The reviewed revision is the port's reference
- * layout. The 1990-01-22 build (shipped on the 1994 BattleTech compilation CD)
- * patches code in segments 0810/17FB: 0810 grows by 0x12 paragraphs and 17FB
- * shrinks by one, so every later segment (1ADE..304E, including DGROUP) sits
- * 0x11 paragraphs higher. DGROUP size, DGROUP far pointers and all tail
- * segments follow the reference layout after moving the tail down by 0x110
- * bytes and remapping relocated segments. The differing near pointers for
- * avoidance probes and exit cleanup now have typed C initializers. */
-typedef struct BtechInstallationRevision
+/* Match fresh EXEC and CRT initialization before the hardware reset.
+ * A stage transition within the child retains the live audio state. */
+void BtechHostInitializeChildData(void)
 {
-    size_t packedBytes;uint32_t crc;size_t imageBytes;
-    uint16_t headShrinkStart,headShift,tailStart,tailShift; /* paragraphs, image-relative */
-} BtechInstallationRevision;
-static const BtechInstallationRevision btechInstallationRevisions[]={
-    {BTECH_PACKED_BYTES,0x36A13E1Au,BTECH_IMAGE_BYTES,0,0,0,0},
-    {0x2A9C5,0x7E06BB28u,0x2D3D0,0x0FFD,0x12,0x12DF,0x11},
-};
-static uint32_t InstallationCrc(const uint8_t *bytes,size_t count)
-{
-    uint32_t crc=UINT32_MAX;
-    for (size_t byte=0;byte<count;++byte)
-    {
-        crc^=bytes[byte];
-        for (uint16_t bit=0;bit<8;++bit) crc=(crc>>1)^((crc&1)?0xEDB88320u:0);
-    }
-    return ~crc;
-}
-static uint16_t RebaseSegment(const BtechInstallationRevision *revision,uint16_t segment)
-{
-    if (!revision->tailShift) return segment;
-    if (segment>=revision->tailStart) return (uint16_t)(segment-revision->tailShift);
-    if (segment>=revision->headShrinkStart) return (uint16_t)(segment-revision->headShift);
-    return segment;
-}
-size_t BtechInstallationPackedBytes(size_t fileBytes)
-{
-    for (size_t i=0;i<sizeof(btechInstallationRevisions)/sizeof(btechInstallationRevisions[0]);++i)
-        if (btechInstallationRevisions[i].packedBytes==fileBytes) return fileBytes;
-    return 0;
-}
-
-/* Actual installed BTECH.EXE's backward EXEPACK B0/B2 interpreter and sixteen
- * relocation groups. Corresponds to Inspect-NativeVideoImage.py; no dependency
- * on Reko exports. CRC pins known revisions, not cryptographic trust. */
-bool BtechDecodeInstallationImage(const uint8_t *packed,size_t packedBytes,uint8_t **image)
-{
-    *image=NULL;
-    if (!packed) return false;
-    const BtechInstallationRevision *revision=NULL;
-    for (size_t i=0;i<sizeof(btechInstallationRevisions)/sizeof(btechInstallationRevisions[0]);++i)
-        if (btechInstallationRevisions[i].packedBytes==packedBytes) {revision=&btechInstallationRevisions[i];break;}
-    if (!revision) return false;
-    const size_t imageBytes=revision->imageBytes;
-    if (InstallationCrc(packed,packedBytes)!=revision->crc || MwReadNativeWord(packed,0)!=0x5A4D || MwReadNativeWord(packed,6)) return false;
-    size_t start=(size_t)MwReadNativeWord(packed,8)*0x10;
-    size_t stub=start+(size_t)MwReadNativeWord(packed,0x16)*0x10;
-    if (stub+0x12D>packedBytes || MwReadNativeWord(packed,0x14)!=0x12
-        || MwReadNativeWord(packed+stub,0x10)!=0x4252 || MwReadNativeWord(packed+stub,0x0E)!=1
-        || (uint32_t)MwReadNativeWord(packed+stub,0x0C)*0x10!=imageBytes) return false;
-    size_t stubEnd=stub+MwReadNativeWord(packed+stub,6);
-    if (stubEnd>packedBytes) return false;
-    uint8_t *decoded=malloc(imageBytes);
-    if (!decoded) return false;
-    size_t source=stub,destination=imageBytes;
-    while (source>start && packed[source-1]==0xFF) --source;
-    for (;;)
-    {
-        if (source-start<3) goto failed;
-        uint8_t command=packed[--source];
-        source-=2;uint16_t count=MwReadNativeWord(packed+source,0);
-        if (count>destination) goto failed;
-        destination-=count;
-        if ((command&0xFE)==0xB0)
-        {
-            if (source==start) goto failed;
-            memset(decoded+destination,packed[--source],count);
-        }
-        else if ((command&0xFE)==0xB2)
-        {
-            if (count>source-start) goto failed;
-            source-=count;memcpy(decoded+destination,packed+source,count);
-        }
-        else goto failed;
-        if (command&1) break;
-    }
-    if (destination) goto failed;
-    size_t cursor=stub+0x12D;
-    for (uint16_t group=0;group<0x10;++group)
-    {
-        if (cursor+2>stubEnd) goto failed;
-        uint16_t count=MwReadNativeWord(packed+cursor,0);cursor+=2;
-        while (count--)
-        {
-            if (cursor+2>stubEnd) goto failed;
-            size_t at=(size_t)group*0x10000+MwReadNativeWord(packed+cursor,0);cursor+=2;
-            if (at+2>imageBytes) goto failed;
-            uint16_t selector=(uint16_t)(RebaseSegment(revision,MwReadNativeWord(decoded+at,0))+BTECH_IMAGE_LOAD_SELECTOR);
-            decoded[at]=(uint8_t)selector;decoded[at+1]=(uint8_t)(selector>>8);
-        }
-    }
-    if (revision->tailShift)
-    {
-        size_t tail=(size_t)revision->tailStart*0x10,shift=(size_t)revision->tailShift*0x10;
-        if (imageBytes-shift!=BTECH_IMAGE_BYTES || tail>imageBytes) goto failed;
-        memmove(decoded+tail-shift,decoded+tail,imageBytes-tail);
-    }
-    *image=decoded;return true;
-failed:
-    free(decoded);return false;
-}
-
-/* Host fresh EXEC image + DFCE BSS projection for converted owners. This is
- * still NOT native0019/1E84 entry and does not open the live SDL BTECH gate.
- * The native stack/tail outside4EDC..D5DF is never supplied as zero residue. */
-bool BtechHostLoadInitialData(const char *executablePath)
-{
-    FILE *file=fopen(executablePath,"rb");
-    if (!file) return false;
-    long fileBytes=-1;
-    if (!fseek(file,0,SEEK_END)) {fileBytes=ftell(file);rewind(file);}
-    size_t packedBytes=fileBytes>0?BtechInstallationPackedBytes((size_t)fileBytes):0;
-    uint8_t *packed=packedBytes?malloc(packedBytes):NULL,*image=NULL;
-    bool loaded=packed && fread(packed,1,packedBytes,file)==packedBytes
-        && fgetc(file)==EOF && !ferror(file);
-    if (fclose(file)) loaded=false;
-    if (loaded) loaded=BtechDecodeInstallationImage(packed,packedBytes,&image);
-    free(packed);
-    if (!loaded) return false;
-    uint8_t *data=malloc(0x10000);
-    if (!data) {free(image);return false;}
-    memcpy(data,image+BTECH_DATA_IMAGE_OFFSET,BTECH_BSS_START);
-    memset(data+BTECH_BSS_START,0,BTECH_BSS_END-BTECH_BSS_START);
     BtechHostDiscardChildData();
     BtechInitializeFreshRuntimeOwners();
     BtechInitializeFreshStartupOwners();
@@ -297,7 +167,8 @@ bool BtechHostLoadInitialData(const char *executablePath)
     BtechInitializeFreshPolygonOwners();
     BtechInitializeFreshOrderOwners();
     BtechInitializeFreshCockpitOwners();
-    loaded=BtechImportSoundInitialData(data,0x10000)
-        && BtechImportToneInitialData(data,0x10000,image+BTECH_TONE_IMAGE_OFFSET,BTECH_IMAGE_BYTES-BTECH_TONE_IMAGE_OFFSET);
-    free(data);free(image);return loaded;
+    BtechInitializeFreshAdlibOwners();
+    BtechInitializeFreshMpuOwners();
+    BtechInitializeFreshSoundOwners();
+    BtechInitializeFreshToneOwners();
 }

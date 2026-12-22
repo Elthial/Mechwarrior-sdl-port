@@ -44,7 +44,6 @@ extern BtechAdlibOperator combatAdlibOperators[BTECH_OPL_OPERATORS];
 extern int32_t combatAdlibCachedScaledBend;
 extern uint16_t combatAdlibCachedTranspose;
 extern uint16_t *combatAdlibCachedFrequencyRow;
-bool BtechImportAdlibInitialData(const uint8_t *data,size_t bytes);
 uint16_t BtechInitializeAdlibMusicBackend(void);
 void BtechSetAdlibRhythmMode(uint16_t enabled);
 uint16_t BtechSetAdlibWaveformSelection(uint16_t enabled);

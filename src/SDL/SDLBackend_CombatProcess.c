@@ -158,10 +158,10 @@ bool MwSdlInitializeCombatProcess(const char *directory)
     btechHostCloseHandle=CloseHandle;btechHostWriteHandle=WriteHandle;btechHostTerminateChild=TerminateChild;
     return true;
 }
-bool MwSdlExecuteCombatChild(const char *path,const MwCampaignLaunch *launch,uint8_t audioCode,uint8_t *exitCode)
+bool MwSdlExecuteCombatChild(const MwCampaignLaunch *launch,uint8_t audioCode,uint8_t *exitCode)
 {
     if (childActive) MwSdlFail("Nested BTECH EXEC");
-    if (!BtechHostLoadInitialData(path)) return true;
+    BtechHostInitializeChildData();
     MwSdlResetCombatHardware();mwSdlCombatActive=true;
     MwSdlUpdateWindowTitle();
     /* MW.EXE's DOS tail is03,<graphics>,20,<audio>,0D. Phase/transfer live in

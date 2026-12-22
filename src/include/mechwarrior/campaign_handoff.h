@@ -52,7 +52,6 @@ enum { AFTER_ACTION_BACKGROUND=Campaign_Pal_EGA_LightGrey,AFTER_ACTION_FOREGROUN
     AFTER_ACTION_LOSS_PICTURE=0x0048,AFTER_ACTION_RETREAT_PICTURE=0x004E,
     AFTER_ACTION_HOUSE_PICTURE_BASE=0x0025 };
 void MwDrawCampaignTextColourOne(uint16_t x,uint16_t y,const char *text);
-void MwWaitForRequiredResourceFile(void);
 /* Host JMP transport, not an AX result or a new native CALL boundary. */
 uint16_t MwResolveDeploymentOrExportCombatExchangeContinuation(void);
 #endif

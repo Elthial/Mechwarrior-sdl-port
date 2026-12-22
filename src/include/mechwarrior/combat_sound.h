@@ -117,7 +117,6 @@ extern uint16_t timerSoundEventIndex,savedSoundTimerDivisor;
 extern uint8_t soundTimerInstalled;
 extern uint16_t *samplePriorityOwner;
 extern uint32_t savedSampleIrqVector;
-bool BtechImportToneInitialData(const uint8_t *data,size_t bytes,const uint8_t *toneData,size_t toneBytes);
 void BtechStopMatchingToneChannels(uint16_t soundEventIndex,uint8_t activityMask);
 uint16_t BtechStopSoundEventAndTimer(uint16_t soundEventIndex);
 /* Ordinary DS304E path. Sample IRQ0DD3's foreign-DS call is not yet converted. */
@@ -168,7 +167,6 @@ extern uint16_t lastStreamOffset,streamSetupCounter;
 extern BtechTaggedStream taggedStreams[COMBAT_TAGGED_STREAMS],taggedStreamBackup;
 extern uint16_t selectedAudioBackendMask,activeSoundBankIndex,soundAllocationError;
 extern BtechResourceAllocation soundAllocationOverride;
-bool BtechImportSoundInitialData(const uint8_t *data,size_t bytes);
 BtechRuntimeStream *BtechRuntimeStreamFindFreeSlot(void);
 BtechRuntimeStream *BtechRuntimeStreamOpen(const char *filename,const char *mode);
 BtechTaggedStream *BtechFindTaggedStreamRecord(BtechRuntimeStream *stream);
