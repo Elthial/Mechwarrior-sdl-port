@@ -1,7 +1,6 @@
 #include "mechwarrior/port_diagnostics.h"
 #include "mechwarrior/dos_files.h"
 #include "mechwarrior/original_data.h"
-#include "mechwarrior/campaign_events.h"
 #include <errno.h>
 #include <limits.h>
 #include <stdio.h>
@@ -254,63 +253,6 @@ MwDosFileCalls mwDosFiles = { HostOpenFileReadWrite, HostReadFile, HostCloseFile
 /* The original operating-system loader supplied executable-authored data.
  * Read the private installation at that boundary, decode named objects once,
  * then release the bytes. This is not a replacement campaign bootstrap. */
-bool MwHostLoadCampaignInitialData(const char *executablePath)
-{
-    enum { MZ_HEADER_BYTES=0x001C, MZ_PARAGRAPH_BYTES=0x0010,
-        ORIGINAL_LOAD_SEGMENT=0x0800, CAMPAIGN_DATA_SEGMENT=0x1090,
-        CAMPAIGN_DATA_BYTES=0x10000 };
-    uint8_t header[MZ_HEADER_BYTES];
-    FILE *file=fopen(executablePath,"rb");
-    if (!file) return false;
-    bool loaded=false;
-    uint8_t *data=NULL;
-    if (fread(header,1,sizeof(header),file)!=sizeof(header)
-        || header[0]!='M' || header[1]!='Z') goto finished;
-    uint16_t headerParagraphs=(uint16_t)(header[8]|((uint16_t)header[9]<<8));
-    if ((uint32_t)headerParagraphs*MZ_PARAGRAPH_BYTES<sizeof(header)) goto finished;
-    long dataPosition=(long)headerParagraphs*MZ_PARAGRAPH_BYTES
-        +(CAMPAIGN_DATA_SEGMENT-ORIGINAL_LOAD_SEGMENT)*MZ_PARAGRAPH_BYTES;
-    data=calloc(CAMPAIGN_DATA_BYTES,1);
-    if (!data) goto finished;
-    /* Only event choices, dispatch tables, event lists and scripts remain.
-     * The intervening notifications and the live campaign state are C data. */
-    static const struct { uint16_t first,end; } ranges[] = {
-        {0x5CF4,0x5E62}, {0x5E78,0x5EA0}, {0x6067,0x655C}
-    };
-    for (size_t i=0;i<sizeof(ranges)/sizeof(ranges[0]);++i)
-    {
-        size_t length=ranges[i].end-ranges[i].first;
-        if (fseek(file,dataPosition+ranges[i].first,SEEK_SET)!=0
-            || fread(data+ranges[i].first,1,length,file)!=length || ferror(file)) goto finished;
-    }
-    loaded=MwImportCampaignInitialData(data,CAMPAIGN_DATA_BYTES);
-finished:
-    free(data);
-    if (fclose(file)!=0) loaded=false;
-    return loaded;
-}
-
-bool MwHostLoadCampaignEventText(const char *executablePath)
-{
-    uint8_t header[0x001C];
-    FILE *file=fopen(executablePath,"rb");
-    if (!file) return false;
-    bool loaded=false;
-    uint8_t *data=NULL;
-    if (fread(header,1,sizeof(header),file)!=sizeof(header) || header[0]!='M' || header[1]!='Z') goto finished;
-    uint16_t paragraphs=(uint16_t)(header[8]|((uint16_t)header[9]<<8));
-    long position=(long)paragraphs*0x10+(0x1AA5-0x0800)*0x10;
-    if ((uint32_t)paragraphs*0x10<sizeof(header) || fseek(file,position,SEEK_SET)!=0) goto finished;
-    data=malloc(EVENT_TEXT_STORAGE_END);
-    if (!data) goto finished;
-    if (fread(data,1,EVENT_TEXT_STORAGE_END,file)!=EVENT_TEXT_STORAGE_END || ferror(file)) goto finished;
-    loaded=MwImportCampaignEventText(data,EVENT_TEXT_STORAGE_END);
-finished:
-    free(data);
-    if (fclose(file)!=0) loaded=false;
-    return loaded;
-}
-
 bool MwHostLoadCampaignMusicData(const char *executablePath)
 {
     uint8_t header[0x1C],data[0x0A12];

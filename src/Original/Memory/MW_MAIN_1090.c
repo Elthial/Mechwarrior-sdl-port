@@ -1433,19 +1433,11 @@ void MwInitializeCampaignUi(void)
     MwInitializeCampaignOptions();
 }
 
-bool MwImportCampaignInitialData(const uint8_t *data, size_t byteCount)
+void MwInitializeCampaignData(void)
 {
-    if (!data || byteCount < NATIVE_SEGMENT_BYTE_COUNT) return false;
     MwInitializeCampaignStartup();
     MwInitializeCampaignEconomy();
     MwInitializeCampaignUi();
-
-    /* Only the event directories, choice records and scripts still need 1090. */
-    campaignEventClass = currentEventId = dispatchedEventCount = 0;
-    eventConditionResult = eventCombineWithAnd = 0;
-    eventScheduledMonthScratch = eventExpirySubmonthScratch = eventScheduledYearScratch = 0;
-    planetArrivalEventsPending = campaignRestartPending = 0;
-    eventChoiceCount = eventTextRowCount = 0;
-    eventChoiceSavedFontIndex = 0;
-    return MwImportCampaignEventData(data, byteCount);
+    MwInitializeCampaignEvents();
+    MwInitializeCampaignEventText();
 }

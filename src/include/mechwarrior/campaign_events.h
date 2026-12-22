@@ -36,9 +36,8 @@ typedef struct MwEventCaption
 } MwEventCaption;
 typedef struct MwCampaignEvent MwCampaignEvent;
 typedef struct MwEventCommand MwEventCommand;
-/* Decoded original command operands, not a new event language. Native BYTE
- * opcodes still select the original two dispatch tables. Near references are
- * resolved only when loading the private installation. */
+/* 639B alternates condition and action tables. Native near pointers become
+ * direct references to the shared command, caption and event owners. */
 struct MwEventCommand
 {
     uint8_t opcode;
@@ -76,7 +75,7 @@ extern uint8_t eventConditionResult,eventCombineWithAnd;
 extern uint16_t eventScheduledMonthScratch,eventExpirySubmonthScratch,eventScheduledYearScratch;
 extern uint8_t planetArrivalEventsPending,darkWingBaseVictoryRecorded,campaignRestartPending;
 extern const MwEventCommand *eventOperandCursor;
-bool MwImportCampaignEventData(const uint8_t *data,size_t byteCount);
+void MwInitializeCampaignEvents(void);
 
 /* Original class table, with C references instead of native near code offsets.
  * The result transports the live text-panel registers, not a native struct ABI. */
@@ -95,7 +94,7 @@ enum { EVENT_TEXT_DIRECTORY_COUNT=0x77, EVENT_TEXT_STORAGE_START=0x00EE,
 typedef struct MwEventTextPageHeader { uint8_t format,rowCount; } MwEventTextPageHeader;
 extern uint8_t eventTextStorage[EVENT_TEXT_STORAGE_END-EVENT_TEXT_STORAGE_START];
 extern uint8_t *eventTextRecords[EVENT_TEXT_DIRECTORY_COUNT];
-bool MwImportCampaignEventText(const uint8_t *data,size_t byteCount);
+void MwInitializeCampaignEventText(void);
 extern uint8_t eventChoiceCount,eventTextRowCount;
 extern MwCampaignEvent *eventChoiceBranches[3];
 extern uint16_t eventChoiceSavedFontIndex;

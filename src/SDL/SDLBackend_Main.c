@@ -38,8 +38,8 @@ static bool ExecuteChild(const char *filename,const MwCampaignLaunch *launch,uin
     if (strcmp(filename,"MW_MAIN.EXE")) MwSdlFail("Unknown launcher child executable");
     /* Fresh DOS child image on EACH execution, then0002 decides new/resume.
      * Keep input/ticks, physical video and resident exchange alive across EXEC. */
-    if (!MwHostLoadCampaignInitialData(path) || !MwHostLoadCampaignEventText(path)
-        || !MwHostLoadCampaignMusicData(path)) return true;
+    MwInitializeCampaignData();
+    if (!MwHostLoadCampaignMusicData(path)) return true;
     *exitCode=(uint8_t)MwRunCampaignProgram(launch,audioCode);
     ReleaseChildResources();
     return false;
@@ -110,8 +110,8 @@ bool MwSdlInitialize(const char *gameDirectory,const char *captureDirectory)
     if (initialized || strlen(gameDirectory)>=sizeof(installationDirectory)) return false;
     strcpy(installationDirectory,gameDirectory);
     char path[4096];
+    MwInitializeCampaignData();
     if (!MwHostDosPath(path, sizeof(path), gameDirectory, "MW_MAIN.EXE", true)
-        || !MwHostLoadCampaignInitialData(path) || !MwHostLoadCampaignEventText(path)
         || !MwHostLoadCampaignMusicData(path) || !MwHostSetOriginalGameDirectory(gameDirectory)) return false;
     MwInitializeResidentLauncher();
     if (!SDL_Init(SDL_INIT_VIDEO|SDL_INIT_AUDIO|SDL_INIT_EVENTS)) return false;
