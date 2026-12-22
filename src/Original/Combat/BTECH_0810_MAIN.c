@@ -11,6 +11,7 @@
 #include "mechwarrior/combat_cockpit.h"
 #include "mechwarrior/combat_render.h"
 #include "mechwarrior/combat_orders.h"
+#include "mechwarrior/combat_platform.h"
 #include <stdlib.h>
 
 /* Local loop sentinels, not additional campaign result values. 0019 uses FFFF
@@ -42,6 +43,7 @@ void BtechProgramMain(uint16_t argumentCount,const char *const *arguments)
         BtechRechargeJumpCharge();
         BtechUpdateUnitHeatEffects();
         BtechStopSoundEventAndTimer(0);
+        if (btechHostCombatWork) btechHostCombatWork->pacePhase(BTECH_CPU_CONTROLS);
         if (combatDispatchState==COMBAT_SCREEN_COCKPIT) BtechProcessPlayerControls();
         BtechUpdatePlayerMechMotion();
         if (!aiUpdatesSuppressed) BtechUpdateAiMechUnits();

@@ -1,5 +1,6 @@
 #include "mechwarrior/port_diagnostics.h"
 #include "mechwarrior/combat_polygons.h"
+#include "mechwarrior/combat_platform.h"
 #include <stdlib.h>
 
 /*2A36:0071. Native polygon-span writer, including first-attempt count0,
@@ -7,6 +8,7 @@
  * Two raster phases stay inline; they are not calls to invented draw helpers. */
 void BtechEgaFillPolygonSpans(const BtechPolygonSpan *header)
 {
+    if (btechHostCombatWork) ++btechHostCombatWork->polygonFills;
     if (!btechHostWritePortWord || !btechHostWritePort || !btechHostReadVideoByte || !btechHostWriteVideoByte) /* Port failsafe; not an original DOS exit. */ MW_PORT_FAILSAFE("Rejected condition: !btechHostWritePortWord || !btechHostWritePort || !btechHostReadVideoByte || !btechHostWriteVideoByte");
     btechHostWritePortWord(COMBAT_EGA_GRAPHICS_PORT,COMBAT_EGA_WRITE_MODE_TWO);
     btechHostWritePortWord(COMBAT_EGA_GRAPHICS_PORT,COMBAT_EGA_ALL_PIXEL_BITS);

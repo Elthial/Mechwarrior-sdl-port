@@ -4,6 +4,8 @@
 #include "mechwarrior/combat_sound.h"
 #include "mechwarrior/combat_startup.h"
 #include "mechwarrior/combat_mpu.h"
+#include "mechwarrior/combat_platform.h"
+#include "mechwarrior/combat_world.h"
 #include <float.h>
 #include <time.h>
 
@@ -23,7 +25,7 @@ static bool combatCpuActive;
 static uint64_t cpuIterationStarted,videoReadBytes,videoWriteBytes,lastCpuCycles;
 
 void MwSdlResetCombatCpu(void)
-{combatCpuActive=false;videoReadBytes=videoWriteBytes=lastCpuCycles=0;}
+{combatCpuActive=false;btechHostCombatWork=NULL;videoReadBytes=videoWriteBytes=lastCpuCycles=0;}
 void MwSdlAccountCombatVideoAccess(bool write)
 {
     if (!combatCpuActive) return;
@@ -35,21 +37,69 @@ static void WaitCpuDeadline(uint64_t deadline)
     while (SDL_GetTicksNS()<deadline)
     {MwSdlPollEvents();MwSdlPumpTimer();SDL_DelayNS(HOST_IDLE_WAIT_NS);}
 }
-void MwSdlPaceCombatCpu(void)
+/* Measured DOS instruction work in the lance cockpit. See CPU_TIMING_PROFILE.md
+ * for the replay, costs per operation and the separate solo calibration. */
+enum { CONTROLS_BASE=6000,CONTROLS_SIGHT_LINE=400,COCKPIT_BASE=33000,COCKPIT_SIGHT_LINE=2400,
+    LANCE_BASE=142000,SIGHT_LINE=4800,TERRAIN_SAMPLE=170,PATCH_TEST=250,
+    WORD_VERTEX=164,WIDE_VECTOR=270,POLYGON_FILL=725,RADAR_REDRAW=167000,
+    VIDEO_READ=5,VIDEO_WRITE=8 };
+static BtechCombatWork lanceWork;
+static bool paceIteration;
+
+static uint64_t CombatCycles(BtechCpuPhase phase)
 {
+    if (!btechHostCombatWork)
+        return REFERENCE_LOGIC_CYCLES+
+            (videoReadBytes+videoWriteBytes)*REFERENCE_RENDER_CYCLES/REFERENCE_VIDEO_BYTES;
+    uint64_t terrain=(uint64_t)lanceWork.terrainSamples*TERRAIN_SAMPLE;
+    if (phase==BTECH_CPU_CONTROLS)
+        return CONTROLS_BASE+terrain+(uint64_t)lanceWork.sightLines*CONTROLS_SIGHT_LINE;
+    terrain+=(uint64_t)lanceWork.patchTests*PATCH_TEST;
+    if (phase==BTECH_CPU_COCKPIT)
+        return COCKPIT_BASE+terrain+(uint64_t)lanceWork.sightLines*COCKPIT_SIGHT_LINE;
+    return LANCE_BASE+terrain+(uint64_t)lanceWork.sightLines*SIGHT_LINE+
+        (uint64_t)lanceWork.wordVertices*WORD_VERTEX+
+        (uint64_t)lanceWork.wideVectors*WIDE_VECTOR+(uint64_t)lanceWork.polygonFills*POLYGON_FILL+
+        (uint64_t)lanceWork.radarRedraws*RADAR_REDRAW+videoReadBytes*VIDEO_READ+videoWriteBytes*VIDEO_WRITE;
+}
+static uint64_t CombatDuration(uint64_t cycles)
+{
+    return cycles*HOST_NS_PER_MILLISECOND/mwSdlCpuCyclesPerMillisecond+
+        videoReadBytes*REFERENCE_VIDEO_READ_NS+videoWriteBytes*REFERENCE_VIDEO_WRITE_NS;
+}
+static void PaceCombatPhase(BtechCpuPhase phase)
+{
+    /* One cumulative deadline. Let the PIT run between weapon dispatch,
+     * gait updates and page presentation without charging the work twice. */
+    if (combatDispatchState!=COMBAT_SCREEN_COCKPIT) {btechHostCombatWork=NULL;return;}
+    if (paceIteration) WaitCpuDeadline(cpuIterationStarted+CombatDuration(CombatCycles(phase)));
+}
+uint64_t MwSdlBeginCombatIteration(bool pace)
+{
+    uint64_t duration=0;
     if (combatCpuActive)
     {
-        lastCpuCycles=REFERENCE_LOGIC_CYCLES+
-            (videoReadBytes+videoWriteBytes)*REFERENCE_RENDER_CYCLES/REFERENCE_VIDEO_BYTES;
-        uint64_t duration=lastCpuCycles*HOST_NS_PER_MILLISECOND/mwSdlCpuCyclesPerMillisecond;
-        /* Separate EGA bus time, not an extra multiplier on game motion. */
-        duration+=videoReadBytes*REFERENCE_VIDEO_READ_NS+videoWriteBytes*REFERENCE_VIDEO_WRITE_NS;
-        WaitCpuDeadline(cpuIterationStarted+duration);
+        lastCpuCycles=CombatCycles(BTECH_CPU_PRESENT);
+        duration=CombatDuration(lastCpuCycles);
+        if (paceIteration) WaitCpuDeadline(cpuIterationStarted+duration);
     }
-    /* No accumulated catch-up debt after loading, a native wait or a slow
-     * host. Explicit original delays already consumed their wall time. */
-    cpuIterationStarted=SDL_GetTicksNS();combatCpuActive=true;
+    cpuIterationStarted=SDL_GetTicksNS();combatCpuActive=true;paceIteration=pace;
     videoReadBytes=videoWriteBytes=0;
+    btechHostCombatWork=NULL;
+    /* Keep the accepted solo and orders profile. The player occupies slot 0. */
+    if (combatDispatchState==COMBAT_SCREEN_COCKPIT)
+        for (unsigned slot=1;slot<COMBAT_LANCE_SLOTS;++slot)
+            if (unitBindings[slot].mech)
+            {
+                lanceWork=(BtechCombatWork){.pacePhase=PaceCombatPhase};
+                btechHostCombatWork=&lanceWork;
+                break;
+            }
+    return duration;
+}
+void MwSdlPaceCombatCpu(void)
+{
+    MwSdlBeginCombatIteration(true);
     MwSdlUpdateSupportPilot(); /* Optional host input at the existing loop boundary. */
 }
 void MwSdlDelayCpuLoops(uint16_t loops)

@@ -1,11 +1,13 @@
 #include "mechwarrior/port_diagnostics.h"
 #include "mechwarrior/combat_render.h"
+#include "mechwarrior/combat_platform.h"
 #include <stdlib.h>
 
 /*22B6:6A24. WORD-stride cache, any nonzero flag reuses existing coordinates.
  * Native geometry BP is an ES offset, not a stack frame. */
 void BtechCacheTransformedPolygonVertex(uint8_t vectorIndex)
 {
+    if (btechHostCombatWork) ++btechHostCombatWork->wordVertices;
     if (vectorIndex>=GEOMETRY_CACHE_VERTICES) /* Port failsafe; not an original DOS exit. */ MW_PORT_FAILSAFE("Rejected condition: vectorIndex>=GEOMETRY_CACHE_VERTICES");
     if (vertexNearPlaneState[vectorIndex]) return;
     vertexNearPlaneState[vectorIndex]=GEOMETRY_VERTEX_TRANSFORMED;

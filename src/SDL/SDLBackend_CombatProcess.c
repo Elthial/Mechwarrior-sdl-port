@@ -175,6 +175,7 @@ bool MwSdlExecuteCombatChild(const MwCampaignLaunch *launch,uint8_t audioCode,ui
         MwSdlFail("Native BTECH main unexpectedly returned");
     }
     childActive=false;mwSdlCombatActive=false;
+    MwSdlResetCombatCpu();
     MwSdlUpdateWindowTitle();
     *exitCode=childExitCode;
     BtechHostDiscardChildData();

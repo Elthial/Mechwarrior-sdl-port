@@ -5,6 +5,7 @@
 #include "mechwarrior/combat_import.h"
 #include "mechwarrior/combat_scene.h"
 #include "mechwarrior/combat_render.h"
+#include "mechwarrior/combat_platform.h"
 #include <stdlib.h>
 
 /*0810:02D1. Native pose, world ordering, aim/probe and CF5C object rendering.
@@ -12,6 +13,7 @@
  * HUD retains its documented gates; final text/page handling is native. */
 void BtechRenderCockpitSceneAndHud(void)
 {
+    if (btechHostCombatWork) btechHostCombatWork->pacePhase(BTECH_CPU_COCKPIT);
     if (!playerUnitBinding) /* Port failsafe; not an original DOS exit. */ MW_PORT_FAILSAFE("Rejected condition: !playerUnitBinding");
     BtechPooledWorldObject *torso=playerUnitBinding->torso;
     BtechPooledWorldObject *positionedBody=playerUnitBinding->positionedLeftLeg;
@@ -68,6 +70,7 @@ void BtechRenderCockpitSceneAndHud(void)
         BtechDrawNearText(reactorShutdownText,COCKPIT_REACTOR_WARNING_X,COCKPIT_REACTOR_WARNING_Y);
     }
     textTransparentBackground=false;
+    if (btechHostCombatWork) btechHostCombatWork->pacePhase(BTECH_CPU_PRESENT);
     BtechSwapScreenPages(false);
     if (cockpitFullRedrawPending)
     {

@@ -15,6 +15,17 @@ extern void (*btechHostPollInterrupts)(void);
 /* Host-only CPU-work instrumentation at native0019 loop boundary. Does not
  * add a native argument, game tick, decision or source procedure. */
 extern void (*btechHostPaceCombatCpu)(void);
+/* Optional work counters for the host clock. These never enter DOS state. */
+typedef enum BtechCpuPhase
+{
+    BTECH_CPU_CONTROLS, BTECH_CPU_COCKPIT, BTECH_CPU_PRESENT
+} BtechCpuPhase;
+typedef struct BtechCombatWork
+{
+    uint32_t sightLines,terrainSamples,patchTests,wordVertices,wideVectors,polygonFills,radarRedraws;
+    void (*pacePhase)(BtechCpuPhase phase);
+} BtechCombatWork;
+extern BtechCombatWork *btechHostCombatWork;
 extern uint8_t *(*btechHostAllocateParagraphs)(uint16_t paragraphs,uint16_t *largestFreeParagraphs);
 extern void (*btechHostFreeDosAllocation)(uint8_t *allocation);
 extern void (*btechHostFreeDosSelector)(uint16_t selector);

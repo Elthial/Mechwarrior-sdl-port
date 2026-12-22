@@ -23,3 +23,27 @@ queue test cannot certify walking sounds or weapon-effect synchronisation.
 For timing reports, record the configuration, mission and chassis, and compare
 player movement, enemy movement, gait and weapon effects together. Preserve
 the approved default while investigating unrelated gameplay faults.
+
+## Lance cockpit timing
+
+With a lancemate present, the host counts terrain sight lines and height
+samples, surface patch tests, vertex cache requests on both geometry paths,
+EGA polygon fills, video traffic and terrain radar redraws. Two scenes with
+similar video traffic can require very different amounts of CPU work.
+
+The costs in `SDLBackend_Time.c` estimate original instructions per operation.
+They come from replaying the 1989 DOS loop and comparing scenarios 30 and 6
+at 2500 cycles/ms. For example, the first ordinary tick used 178 terrain
+samples in the attack and 942 in the defence. The original instruction
+counts were 516,030 and 897,900. The estimates are 516,859 and 898,233.
+
+Controls, cockpit entry and page presentation share one iteration start.
+Waiting at those points lets the speaker timer advance between a weapon
+shot and a footstep. Time already spent counts toward the final deadline.
+The solo cockpit and orders screen retain the original port calibration
+of 24,080 cycles plus 263,005 cycles per 14,154 video bytes. Both profiles
+charge EGA bus time separately.
+
+This is an estimate for live play. Different deployments, views, CPU
+budgets and host load can change timing. The game needs no DOS executables,
+recordings or timing tables from a particular battle.

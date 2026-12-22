@@ -32,6 +32,8 @@ void MwSdlPumpTimer(void);
 extern uint32_t mwSdlCpuCyclesPerMillisecond;
 void MwSdlResetCombatCpu(void);
 void MwSdlAccountCombatVideoAccess(bool write);
+/* Return the previous iteration's estimated ns. Replays can measure without waiting. */
+uint64_t MwSdlBeginCombatIteration(bool pace);
 void MwSdlPaceCombatCpu(void);
 void MwSdlDelayCpuLoops(uint16_t loops);
 uint64_t MwSdlLastCombatCpuCycles(void);
