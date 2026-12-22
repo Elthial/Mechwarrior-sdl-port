@@ -258,7 +258,7 @@ bool MwHostLoadCampaignInitialData(const char *executablePath)
 {
     enum { MZ_HEADER_BYTES=0x001C, MZ_PARAGRAPH_BYTES=0x0010,
         ORIGINAL_LOAD_SEGMENT=0x0800, CAMPAIGN_DATA_SEGMENT=0x1090,
-        CAMPAIGN_DATA_BYTES=0x10000, FIRST_REMAINING_BYTE=0x0F77, CAMPAIGN_DATA_END=0xA150 };
+        CAMPAIGN_DATA_BYTES=0x10000 };
     uint8_t header[MZ_HEADER_BYTES];
     FILE *file=fopen(executablePath,"rb");
     if (!file) return false;
@@ -269,14 +269,21 @@ bool MwHostLoadCampaignInitialData(const char *executablePath)
     uint16_t headerParagraphs=(uint16_t)(header[8]|((uint16_t)header[9]<<8));
     if ((uint32_t)headerParagraphs*MZ_PARAGRAPH_BYTES<sizeof(header)) goto finished;
     long dataPosition=(long)headerParagraphs*MZ_PARAGRAPH_BYTES
-        +(CAMPAIGN_DATA_SEGMENT-ORIGINAL_LOAD_SEGMENT)*MZ_PARAGRAPH_BYTES+FIRST_REMAINING_BYTE;
-    if (fseek(file,dataPosition,SEEK_SET)!=0) goto finished;
+        +(CAMPAIGN_DATA_SEGMENT-ORIGINAL_LOAD_SEGMENT)*MZ_PARAGRAPH_BYTES;
     data=calloc(CAMPAIGN_DATA_BYTES,1);
     if (!data) goto finished;
-    /* The remaining near offsets are relative to 1090:0000. Leave room for
-     * those offsets without reading startup state or the next segment. */
-    size_t remaining=CAMPAIGN_DATA_END-FIRST_REMAINING_BYTE;
-    if (fread(data+FIRST_REMAINING_BYTE,1,remaining,file)!=remaining || ferror(file)) goto finished;
+    /* Remaining 1090 UI, text and event data retain their near offsets.
+     * Skip the reconstructed startup, distance, planet, mission and pilot
+     * records. The separate event text segment begins at A150. */
+    static const struct { uint16_t first,end; } ranges[] = {
+        {0x0F77,0x4CE6}, {0x54D0,0x655C}, {0x8FF4,0x911D}, {0x9C39,0xA150}
+    };
+    for (size_t i=0;i<sizeof(ranges)/sizeof(ranges[0]);++i)
+    {
+        size_t length=ranges[i].end-ranges[i].first;
+        if (fseek(file,dataPosition+ranges[i].first,SEEK_SET)!=0
+            || fread(data+ranges[i].first,1,length,file)!=length || ferror(file)) goto finished;
+    }
     loaded=MwImportCampaignInitialData(data,CAMPAIGN_DATA_BYTES);
 finished:
     free(data);

@@ -125,8 +125,7 @@ const char fPictureFilename[] = "MW_FPICS.BIN";
  * Host pointer keeps that identity; never serialize this as a native WORD. */
 const char *selectedPictureFilename;
 
-/* Native record region, not another full DS mirror. Initial data/near offsets
- * come from the original image; future mutable views must use this same owner. */
+/* 6570 and 6694 point into the same variable-length records at 67B6. */
 uint16_t planetRecordOffsets[CAMPAIGN_PLANET_COUNT];
 uint8_t planetRecordStorage[PLANET_RECORDS_END - PLANET_RECORDS_START];
 const uint8_t *calendarMonthNames[CAMPAIGN_MONTH_COUNT];
@@ -157,8 +156,7 @@ uint16_t ammunitionTransactionPrices[AMMUNITION_PRICE_COUNT];
 CampaignRepairAttemptRow repairAttemptFailuresByKind[REPAIR_ATTEMPT_KIND_COUNT];
 _Static_assert(sizeof(repairAttemptFailuresByKind) == 0x00DC, "Native reset extent");
 
-/* Native game tables/state. Original image initialization remains required;
- * no default prices, authored lookup values or pilot definitions are invented. */
+/* Market and repair values are restored for each campaign child. */
 CampaignUnitDamage ownedUnitDamage[CAMPAIGN_OWNED_UNIT_SLOTS];
 CampaignUnitDamage marketUnitDamage[CAMPAIGN_MARKET_UNIT_SLOTS];
 CampaignUnitDamage generatedMechDamage;
@@ -463,8 +461,6 @@ uint16_t companyMenuSelectedRow,barMenuSelectedRow,optionsMenuSelection;
 /* Installation data import. Decode once into the canonical C objects;
  * the input is never retained. These are file-format operations, not new
  * native game methods. Pointer topology is the reviewed shipped revision. */
-/* Month strings end at4B19.4B1A onward belongs to contract date/editor data. */
-static uint8_t calendarMonthText[0x6E];
 static void ImportInitialWords(const uint8_t *data, uint16_t offset, uint16_t *words, size_t count)
 {
     for (size_t i=0;i<count;++i) words[i]=MwReadNativeWord(data,(uint16_t)(offset+i*2));
@@ -609,7 +605,7 @@ bool MwImportCampaignInitialData(const uint8_t *data, size_t byteCount)
 {
     if (!data || byteCount<NATIVE_SEGMENT_BYTE_COUNT) return false; /* Transient file image, not live storage. */
     MwInitializeCampaignStartup();
-    memcpy(&deploymentResolvedWithoutCombat,data+0x140C,sizeof(deploymentResolvedWithoutCombat));
+    MwInitializeCampaignEconomy();
     memcpy(darkWingVictoryText,data+0x1A37,sizeof(darkWingVictoryText));
     memcpy(afterActionCrewHeading,data+0x11DF,sizeof(afterActionCrewHeading));
     memcpy(afterActionMechHeading,data+0x11EC,sizeof(afterActionMechHeading));
@@ -617,12 +613,6 @@ bool MwImportCampaignInitialData(const uint8_t *data, size_t byteCount)
     memcpy(afterActionPaymentHeading,data+0x1202,sizeof(afterActionPaymentHeading));
     memcpy(afterActionPercentSuffix,data+0x120B,sizeof(afterActionPercentSuffix));
     memcpy(afterActionPilotStatusText,data+0x120D,sizeof(afterActionPilotStatusText));
-    afterActionRosterRowOffset=MwReadNativeWord(data,0x1229);
-    ImportInitialWords(data,0x122B,(uint16_t *)campaignMechTonnages,sizeof(campaignMechTonnages)/sizeof(uint16_t));
-    settlementPayoutPercent=MwReadNativeWord(data,0x123F);
-    ImportInitialWords(data,0x1241,(uint16_t *)houseDeductionRollThresholds,sizeof(houseDeductionRollThresholds)/sizeof(uint16_t));
-    ImportInitialWords(data,0x124B,(uint16_t *)houseReducedPayoutPercentages,sizeof(houseReducedPayoutPercentages)/sizeof(uint16_t));
-    ImportInitialWords(data,0x8E46,(uint16_t *)missionDeploymentUnitsByScenario,sizeof(missionDeploymentUnitsByScenario)/sizeof(uint16_t));
     memcpy(deploymentUneventfulText,data+0x140D,sizeof(deploymentUneventfulText));
     memcpy(afterActionKuritaFailure,data+0x149B,sizeof(afterActionKuritaFailure));
     memcpy(afterActionLiaoFailure,data+0x1528,sizeof(afterActionLiaoFailure));
@@ -644,13 +634,6 @@ bool MwImportCampaignInitialData(const uint8_t *data, size_t byteCount)
     ImportInitialWords(data,0x5ECB,(uint16_t *)notificationRows,sizeof(notificationRows)/sizeof(uint16_t));
     ImportInitialWords(data,0x5ED3,(uint16_t *)notificationTextOffsets,sizeof(notificationTextOffsets)/sizeof(uint16_t));
     memcpy(notificationTextStorage,data+0x5EDB,sizeof(notificationTextStorage));
-    ImportInitialWords(data,0x6570,(uint16_t *)planetRecordOffsets,sizeof(planetRecordOffsets)/sizeof(uint16_t));
-    memcpy(planetRecordStorage,data+0x67B6,sizeof(planetRecordStorage));
-    ImportInitialWords(data,0x11BA,(uint16_t *)calendarMonthNameWidths,sizeof(calendarMonthNameWidths)/sizeof(uint16_t));
-    calendarTextX=MwReadNativeWord(data,0x117E);
-    calendarTextY=MwReadNativeWord(data,0x1180);
-    memcpy(&calendarBackground,data+0x1182,sizeof(calendarBackground));
-    memcpy(&calendarForeground,data+0x1183,sizeof(calendarForeground));
     memcpy(&numericLeadingDigitSeen,data+0xA136,sizeof(numericLeadingDigitSeen));
     memcpy(&numericGroupingEnabled,data+0xA137,sizeof(numericGroupingEnabled));
     memcpy(numericDecimalDigits,data+0xA138,sizeof(numericDecimalDigits));
@@ -663,107 +646,21 @@ bool MwImportCampaignInitialData(const uint8_t *data, size_t byteCount)
     numericCursorY=MwReadNativeWord(data,0xA14C);
     memcpy(&numericBackgroundColour,data+0xA14E,sizeof(numericBackgroundColour));
     memcpy(&numericForegroundColour,data+0xA14F,sizeof(numericForegroundColour));
-    memcpy(houseNegotiationAttemptBase,data+0x11A3,sizeof(houseNegotiationAttemptBase));
-    ImportInitialWords(data,0x2EF8,(uint16_t *)ammunitionBasePrices,sizeof(ammunitionBasePrices)/sizeof(uint16_t));
-    ImportInitialWords(data,0x2F10,(uint16_t *)ammunitionTransactionPrices,sizeof(ammunitionTransactionPrices)/sizeof(uint16_t));
-    memcpy(repairAttemptFailuresByKind,data+0x3A77,sizeof(repairAttemptFailuresByKind));
-    memcpy(unitPriceTierMultipliers,data+0x3057,sizeof(unitPriceTierMultipliers));
-    ImportInitialWords(data,0x305F,(uint16_t *)unitBasePrices,sizeof(unitBasePrices)/sizeof(uint16_t));
-    unitTransactionPriceLow=MwReadNativeWord(data,0x305B);
-    unitTransactionPriceHigh=MwReadNativeWord(data,0x305D);
-    selectedOwnedUnitKind=MwReadNativeWord(data,0x2AD5);
-    selectedMarketUnitKind=MwReadNativeWord(data,0x4322);
-    unitRepairQuoteLow=MwReadNativeWord(data,0x31E9);
-    unitRepairQuoteHigh=MwReadNativeWord(data,0x31EB);
-    repairQuoteMechKind=MwReadNativeWord(data,0x31ED);
-    componentRepairPriceLow=MwReadNativeWord(data,0x320C);
-    componentRepairPriceHigh=MwReadNativeWord(data,0x320E);
-    repairPriceCategory=MwReadNativeWord(data,0x3210);
-    ImportInitialWords(data,0x3C2F,(uint16_t *)weaponRepairPrices,sizeof(weaponRepairPrices)/sizeof(uint16_t));
-    memcpy(bodyRepairBasePricesByKind,data+0x3CAB,sizeof(bodyRepairBasePricesByKind));
-    ImportInitialWords(data,0x9121,(uint16_t *)pilotDefinitionOffsets,sizeof(pilotDefinitionOffsets)/sizeof(uint16_t));
-    memcpy(pilotDefinitionStorage,data+0x9177,sizeof(pilotDefinitionStorage));
-    ImportInitialWords(data,0x4CE6,(uint16_t *)travelSquareRootValues,sizeof(travelSquareRootValues)/sizeof(uint16_t));
-    travelDestinationMapPositionX=MwReadNativeWord(data,0x54D0);
-    travelDestinationMapPositionY=MwReadNativeWord(data,0x54D2);
-    travelMapDeltaX=MwReadNativeWord(data,0x54D4);
-    travelMapDeltaY=MwReadNativeWord(data,0x54D6);
-    travelDestinationTimeWeight=MwReadNativeWord(data,0x54DA);
-    travelDestinationPlanetOffset=MwReadNativeWord(data,0x5AD3);
-    travelDistanceUnits=MwReadNativeWord(data,0x5AD9);
-    travelQuoteCbillsLow=MwReadNativeWord(data,0x5AD5);
-    travelQuoteCbillsHigh=MwReadNativeWord(data,0x5AD7);
-    travelMapSelection=MwReadNativeWord(data,0x5ACF);
-    travelDestinationPlanetIndex=MwReadNativeWord(data,0x5AD1);
-    travelMarkerX=MwReadNativeWord(data,0x5ADB);
-    travelMarkerY=MwReadNativeWord(data,0x5ADD);
-    travelSavedMarkerX=MwReadNativeWord(data,0x5ADF);
-    travelSavedMarkerY=MwReadNativeWord(data,0x5AE1);
-    travelJoystickLastTick=MwReadNativeWord(data,0x5AE3);
-    travelAnimationFrameStep=MwReadNativeWord(data,0x5AE6);
-    memcpy(&travelDropShipSelected,data+0x5AE5,sizeof(travelDropShipSelected));
     hiredTransportReverseTerminator=MwReadNativeWord(data,0x5AE8);
     ImportInitialWords(data,0x5AEA,(uint16_t *)hiredTransportFrames,sizeof(hiredTransportFrames)/sizeof(uint16_t));
     ImportInitialWords(data,0x5B2E,(uint16_t *)dropShipTravelFrames,sizeof(dropShipTravelFrames)/sizeof(uint16_t));
     memcpy(travelDestinationName,data+0x5C4E,sizeof(travelDestinationName));
-    ImportInitialWords(data,0x6694,(uint16_t *)alphabeticPlanetRecordOffsets,sizeof(alphabeticPlanetRecordOffsets)/sizeof(uint16_t));
-    travelSelectedHouseByteOffset=MwReadNativeWord(data,0x54DC);
-    travelHousePlanetStart=MwReadNativeWord(data,0x54DE);
-    travelHousePlanetCount=MwReadNativeWord(data,0x54E2);
-    travelSelectedHouseRow=MwReadNativeWord(data,0x5A0B);
     memcpy(travelPopulationSuffix,data+0x5B83,sizeof(travelPopulationSuffix));
     memcpy(travelLandscapeLabels,data+0x5CA6,sizeof(travelLandscapeLabels));
     memcpy(travelInsufficientFundsText,data+0x5B5A,sizeof(travelInsufficientFundsText));
-    ImportInitialWords(data,0x5C94,(uint16_t *)reserveAmmoFreightRates,sizeof(reserveAmmoFreightRates)/sizeof(uint16_t));
-    generatingMissionOfferSlot=MwReadNativeWord(data,0x4B77);
-    missionForceBudget=MwReadNativeWord(data,0x4B79);
-    missionPaymentBaseThousands=MwReadNativeWord(data,0x4B7B);
-    memcpy(missionForceWeightByUnitKind,data+0x4B55,sizeof(missionForceWeightByUnitKind));
-    ImportInitialWords(data,0x4B41,(uint16_t *)housePaymentRollBias,sizeof(housePaymentRollBias)/sizeof(uint16_t));
-    ImportInitialWords(data,0x4B4B,(uint16_t *)housePaymentAdjustmentPercent,sizeof(housePaymentAdjustmentPercent)/sizeof(uint16_t));
-    ImportInitialWords(data,0x4B5F,(uint16_t *)houseSalvageBasePercent,sizeof(houseSalvageBasePercent)/sizeof(uint16_t));
-    ImportInitialWords(data,0x4B69,(uint16_t *)houseAdvanceBasePercent,sizeof(houseAdvanceBasePercent)/sizeof(uint16_t));
-    ImportInitialWords(data,0x655C,(uint16_t *)housePlanetRangeStarts,sizeof(housePlanetRangeStarts)/sizeof(uint16_t));
-    ImportInitialWords(data,0x6566,(uint16_t *)housePlanetRangeCounts,sizeof(housePlanetRangeCounts)/sizeof(uint16_t));
-    memcpy(missionDescriptionMaximumIndicesByCategory,data+0x8A16,sizeof(missionDescriptionMaximumIndicesByCategory));
-    ImportInitialWords(data,0x8A1B,(uint16_t *)missionDescriptionListOffsetsByCategory,sizeof(missionDescriptionListOffsetsByCategory)/sizeof(uint16_t));
-    ImportInitialWords(data,0x8A25,(uint16_t *)missionDescriptionListEntries,sizeof(missionDescriptionListEntries)/sizeof(uint16_t));
-    memcpy(missionDescriptionStorage,data+0x8A69,sizeof(missionDescriptionStorage));
-    ImportInitialWords(data,0x8E90,(uint16_t *)houseMissionPlanetTableOffsets,sizeof(houseMissionPlanetTableOffsets)/sizeof(uint16_t));
-    memcpy(houseMissionPlanetPolicies,data+0x8E9A,sizeof(houseMissionPlanetPolicies));
-    ImportInitialWords(data,0x2476,(uint16_t *)pilotWageAmounts,sizeof(pilotWageAmounts)/sizeof(uint16_t));
-    memcpy(notificationPending,data+0x5EAE,sizeof(notificationPending));
-    unitInspectionContextCode=MwReadNativeWord(data,0x25BD);
-    ownedUnitListSelectedRow=MwReadNativeWord(data,0x25BF);
-    marketUnitListSelectedRow=MwReadNativeWord(data,0x25C1);
-    mechServiceMenuSelectedRow=MwReadNativeWord(data,0x25C3);
-    selectedOwnedUnitSlot=MwReadNativeWord(data,0x2AD1);
-    selectedOwnedUnitByteOffset=MwReadNativeWord(data,0x2AD3);
-    ImportInitialWords(data,0x2AD7,(uint16_t *)selectedMechAmmoFamilies,sizeof(selectedMechAmmoFamilies)/sizeof(uint16_t));
-    ImportInitialWords(data,0x2ADD,(uint16_t *)selectedMechAmmoQuantities,sizeof(selectedMechAmmoQuantities)/sizeof(uint16_t));
-    memcpy(unitConditionSystemFieldCounts,data+0x2AE3,sizeof(unitConditionSystemFieldCounts));
-    memcpy(unitConditionScoreDivisors,data+0x2B18,sizeof(unitConditionScoreDivisors));
     memcpy(mechNonfunctionalTextBytes,data+0x2B55,sizeof(mechNonfunctionalTextBytes));
-    memcpy(unitDisplayTonnages,data+0x2B65,sizeof(unitDisplayTonnages));
-    memcpy(unitDisplaySpeedsKph,data+0x2B6F,sizeof(unitDisplaySpeedsKph));
-    memcpy(unitDisplayJumpCapacitiesMetres,data+0x2B79,sizeof(unitDisplayJumpCapacitiesMetres));
     ImportInitialWords(data,0x2B83,(uint16_t *)unitDetailPictureXOffsets,sizeof(unitDetailPictureXOffsets)/sizeof(uint16_t));
     ImportInitialWords(data,0x2B99,(uint16_t *)unitDetailPictureYOrigins,sizeof(unitDetailPictureYOrigins)/sizeof(uint16_t));
-    memcpy(&repairWorkIncomplete,data+0x2BAF,sizeof(repairWorkIncomplete));
-    ownedListRowUnitByteOffset=MwReadNativeWord(data,0x3022);
-    saleMarketSlotByteOffset=MwReadNativeWord(data,0x3055);
-    selectedMechRearmQuoteLow=MwReadNativeWord(data,0x310C);
-    selectedMechRearmQuoteHigh=MwReadNativeWord(data,0x310E);
     mechServiceNextAnimationTick=MwReadNativeWord(data,0x3189);
     mechServiceAnimationByteOffset=MwReadNativeWord(data,0x318B);
     ImportInitialWords(data,0x31F2,(uint16_t *)repairTitleLeadingSpacesByKind,sizeof(repairTitleLeadingSpacesByKind)/sizeof(uint16_t));
-    repairSystemRowIndex=MwReadNativeWord(data,0x3208);
-    repairMenuSelectedCategory=MwReadNativeWord(data,0x320A);
-    memcpy(unitHeatSinkCounts,data+0x368C,sizeof(unitHeatSinkCounts));
     memcpy(repairNoJumpJetsTextBytes,data+0x36A0,sizeof(repairNoJumpJetsTextBytes));
     memcpy(repairJumpJetCountTemplateBytes,data+0x36A5,sizeof(repairJumpJetCountTemplateBytes));
-    memcpy(repairSuccessRollLimitsByMarketTier,data+0x3A6B,sizeof(repairSuccessRollLimitsByMarketTier));
-    ImportInitialWords(data,0x3A6F,(uint16_t *)unusedRepairTimeByDamageTier,sizeof(unusedRepairTimeByDamageTier)/sizeof(uint16_t));
     mechDiagramUnitKind=MwReadNativeWord(data,0x3CCC);
     ImportInitialWords(data,0x3CD2,(uint16_t *)bodyDamageTierFillColours,sizeof(bodyDamageTierFillColours)/sizeof(uint16_t));
     memcpy(unassignedMechWarriorText,data+0x3024,sizeof(unassignedMechWarriorText));
@@ -780,12 +677,6 @@ bool MwImportCampaignInitialData(const uint8_t *data, size_t byteCount)
     memcpy(purchaseInsufficientFundsText,data+0x4330,sizeof(purchaseInsufficientFundsText));
     memcpy(ownedMechCapacityText,data+0x4347,sizeof(ownedMechCapacityText));
     memcpy(marketListDoneText,data+0x3049,sizeof(marketListDoneText));
-    selectedMarketUnitSlot=MwReadNativeWord(data,0x431E);
-    selectedMarketUnitByteOffset=MwReadNativeWord(data,0x4320);
-    ImportInitialWords(data,0x4324,(uint16_t *)selectedMarketAmmoFamilies,sizeof(selectedMarketAmmoFamilies)/sizeof(uint16_t));
-    ImportInitialWords(data,0x432A,(uint16_t *)selectedMarketAmmoQuantities,sizeof(selectedMarketAmmoQuantities)/sizeof(uint16_t));
-    marketSystemRowIndex=MwReadNativeWord(data,0x44EF);
-    purchaseOwnedSlotByteOffset=MwReadNativeWord(data,0x481D);
     ImportInitialWords(data,0x318D,(uint16_t *)mechComplexAnimationFrames,sizeof(mechComplexAnimationFrames)/sizeof(uint16_t));
     copyProtectionSelection=MwReadNativeWord(data,0x1F1A);
     ImportInitialWords(data,0x1FA1,(uint16_t *)copyProtectionPictureIndices,sizeof(copyProtectionPictureIndices)/sizeof(uint16_t));
@@ -846,15 +737,10 @@ bool MwImportCampaignInitialData(const uint8_t *data, size_t byteCount)
     if (!ImportInitialString(data,0x1E44,introSeventhLeftText.text,sizeof(introSeventhLeftText.text))) return false;
     introSeventhRightText.x=MwReadNativeWord(data,0x1EB8);introSeventhRightText.y=MwReadNativeWord(data,0x1EBA);
     if (!ImportInitialString(data,0x1EBC,introSeventhRightText.text,sizeof(introSeventhRightText.text))) return false;
-    for (uint16_t row=0;row<CAMPAIGN_SYSTEM_COUNT;++row)
-        ImportInitialWords(data,(uint16_t)(0x3B53+row*0x14),systemRepairBasePrices[row].basePriceByMechKind,CAMPAIGN_MECH_KIND_COUNT);
     for (uint16_t kind=0;kind<CAMPAIGN_MECH_KIND_COUNT;++kind)
     {
-        uint16_t prices=MwReadNativeWord(data,(uint16_t)(0x3C1B+kind*2));
         uint16_t layout=MwReadNativeWord(data,(uint16_t)(0x3CDA+kind*2));
-        if (prices<0x3C2F || prices>=0x3CAB || (prices-0x3C2F)%2
-            || (layout && (layout<0x3CEE || layout>=0x3F6E || (layout-0x3CEE)%0x50))) return false;
-        weaponRepairPricesByKind[kind]=&weaponRepairPrices[(prices-0x3C2F)/2];
+        if (layout && (layout<0x3CEE || layout>=0x3F6E || (layout-0x3CEE)%0x50)) return false;
         mechBodyDiagramLayoutsByKind[kind]=layout?&mechBodyDiagramLayouts[(layout-0x3CEE)/0x50]:NULL;
         uint16_t labelOffset=MwReadNativeWord(data,(uint16_t)(0x36AE +kind*2)),label=0;
         while (data[labelOffset]!=0xFF && label<CAMPAIGN_WEAPON_SLOTS+1)
@@ -865,22 +751,7 @@ bool MwImportCampaignInitialData(const uint8_t *data, size_t byteCount)
         }
         repairWeaponLabels[kind][label]=NULL;
     }
-    for (uint16_t i=0;i<0x0B;++i)
-        if (!ImportInitialString(data,MwReadNativeWord(data,(uint16_t)(0x2DB5+i*2)),shopUnitNames[i],sizeof(shopUnitNames[i]))) return false;
-    for (uint16_t i=0;i<0x0B;++i)
-        if (!ImportInitialString(data,MwReadNativeWord(data,(uint16_t)(0x2E70+i*2)),unitDisplayNames[i],sizeof(unitDisplayNames[i]))) return false;
     if (!ImportReserveAmmoUiData(data)) return false;
-    for (uint16_t i=0;i<0x06;++i)
-        if (!ImportInitialString(data,MwReadNativeWord(data,(uint16_t)(0x2F78+i*2)),ammoFamilyDisplayNames[i],sizeof(ammoFamilyDisplayNames[i]))) return false;
-    for (uint16_t i=0;i<0x04;++i)
-        if (!ImportInitialString(data,MwReadNativeWord(data,(uint16_t)(0x2B23+i*2)),campaignDamageTierLabels[i],sizeof(campaignDamageTierLabels[i]))) return false;
-    memcpy(calendarMonthText,data+0x4AAC,sizeof(calendarMonthText));
-    for (uint16_t month=0;month<CAMPAIGN_MONTH_COUNT;++month)
-    {
-        uint16_t text=MwReadNativeWord(data,(uint16_t)(0x4A94+month*2));
-        if (text<0x4AAC || text>=0x4B1A || !memchr(data+text,0,0x4B1A-text)) return false;
-        calendarMonthNames[month]=calendarMonthText+text-0x4AAC;
-    }
     ImportInitialText(data,0x55EC,&positionedText.display,positionedText.text,18);
     if (!ImportInitialString(data,0x46A2,marketWeaponHeading.text,sizeof(marketWeaponHeading.text))) return false;
     ImportInitialText(data,0x469D,&marketWeaponHeading.display,marketWeaponHeading.text,0);
@@ -1898,18 +1769,10 @@ static bool ImportPilotUiData(const uint8_t *data)
     pilotCardPortraitId=MwReadNativeWord(data,0x2444);
     pilotCardQuotedWageTier=MwReadNativeWord(data,0x2446);
     pilotCardOwnedUnitSlot=MwReadNativeWord(data,0x2448);
-    assignmentSelectedPilotSlot=MwReadNativeWord(data,0x2581);
-    assignmentCandidateOwnedSlot=MwReadNativeWord(data,0x2583);
-    assignmentConflictingPilotSlot=MwReadNativeWord(data,0x2586);
-    assignmentConflictingOwnedSlot=MwReadNativeWord(data,0x2588);
-    recruitOfferSlot=MwReadNativeWord(data,0x911D)/sizeof(uint16_t);
-    selectedRecruitPilotId=MwReadNativeWord(data,0x911F);
-    assignmentConflictHighlighted=data[0x2585];
     ImportInitialWords(data,0x244A,pilotCardColumnOrigins,4);
     for (uint16_t i=0;i<4;++i)
     {
         if (!ImportInitialString(data,MwReadNativeWord(data,0x23D0+i*2),commanderReputationLabels[i],sizeof(commanderReputationLabels[i]))) return false;
-        if (!ImportInitialString(data,MwReadNativeWord(data,0x2452+i*2),pilotSkillLabels[i],sizeof(pilotSkillLabels[i]))) return false;
     }
     const uint16_t attitudeOffsets[5]={0x240D,0x2414,0x241D,0x2425,0x242E};
     for (uint16_t i=0;i<5;++i)
@@ -1926,15 +1789,6 @@ static bool ImportPilotUiData(const uint8_t *data)
         uint16_t offset=MwReadNativeWord(data,0x247E +i*2);
         pilotAssignmentCaptionColours[i]=data[offset];
         if (!ImportInitialString(data,offset+1,pilotAssignmentCaptions[i],sizeof(pilotAssignmentCaptions[i]))) return false;
-    }
-    pilotDefinitions[0]=NULL;pilotDialogue[0]=NULL;
-    for (uint16_t pilotId=1;pilotId<CAMPAIGN_PILOT_ID_COUNT;++pilotId)
-    {
-        uint16_t offset=pilotDefinitionOffsets[pilotId];
-        if (offset<PILOT_DEFINITIONS_START || (uint32_t)offset+sizeof(MwPilotDefinitionPrefix)>=PILOT_DEFINITIONS_END) return false;
-        if (!memchr(data+offset+3,0,0x0B) || !memchr(data+offset+0x0E,0,PILOT_DEFINITIONS_END-offset-0x0E)) return false;
-        pilotDefinitions[pilotId]=(const MwPilotDefinitionPrefix *)&pilotDefinitionStorage[offset-PILOT_DEFINITIONS_START];
-        pilotDialogue[pilotId]=(const char *)(pilotDefinitions[pilotId]+1);
     }
     companyNavigationPadding=data[0x3020];
     if (!ImportInitialString(data,0x21C2,commanderProfileName,sizeof(commanderProfileName))) return false;
@@ -1959,7 +1813,6 @@ uint16_t contractDateYearXOffsets[CAMPAIGN_MONTH_COUNT];
 uint16_t requestedTermX[3],requestedTermY[3],requestedTermDigits[3];
 char contractNarrative[0x013C],houseContractNames[CAMPAIGN_HOUSE_COUNT][8];
 char submitContractCaption[6],acceptContractCaption[6];
-static uint8_t contractOfficePlanetGroupStorage[0x66];
 const uint8_t *contractOfficePlanetGroups[CAMPAIGN_HOUSE_COUNT];
 uint16_t houseExtraEnemyRollThresholds[CAMPAIGN_HOUSE_COUNT];
 char noContractsText[0x2B],negotiationTerminatedText[0x47];
@@ -1971,30 +1824,7 @@ char commanderNeedsMechText[0x37],assignedMechUnreadyText[0x3A],contractCancelle
 /* Actual EXE import boundary: no runtime segment registry or copied live DS. */
 static bool ImportContractData(const uint8_t *data)
 {
-    negotiatingMissionOfferSlot=MwReadNativeWord(data,0x488B);
-    negotiatingMissionOfferByteOffset=MwReadNativeWord(data,0x488E);
-    contractRequestEditorInitialized=data[0x488D];
-    contractRequestTextColour=data[0x4B34];
-    contractRequestTermByteOffset=MwReadNativeWord(data,0x4B32);
-    contractNegotiationAttempts=MwReadNativeWord(data,0x4B7E);
-    negotiationRequestsSatisfied=data[0x4B7D];
-    acceptedContractAdvanceCbillsLow=MwReadNativeWord(data,0x4B73);
-    acceptedContractAdvanceCbillsHigh=MwReadNativeWord(data,0x4B75);
-    deploymentRefusalCount=data[0x0FBF];deploymentPenaltySuppressed=data[0x140B];
-    ImportInitialWords(data,0x4B1A,contractDateYearXOffsets,CAMPAIGN_MONTH_COUNT);
-    ImportInitialWords(data,0x49CC,requestedTermX,3);
-    ImportInitialWords(data,0x49D2,requestedTermY,3);
-    ImportInitialWords(data,0x49D8,requestedTermDigits,3);
-    ImportInitialWords(data,0x4BF0,houseExtraEnemyRollThresholds,CAMPAIGN_HOUSE_COUNT);
     memcpy(submitContractCaption,data+0x4B35,6);memcpy(acceptContractCaption,data+0x4B3B,6);
-    memcpy(contractOfficePlanetGroupStorage,data+0x4B8A,sizeof(contractOfficePlanetGroupStorage));
-    for (uint16_t house=0;house<CAMPAIGN_HOUSE_COUNT;++house)
-    {
-        if (!ImportInitialString(data,MwReadNativeWord(data,0x4A69+house*2),houseContractNames[house],8)) return false;
-        uint16_t group=MwReadNativeWord(data,0x4B80+house*2);
-        if (group<0x4B8A || group>=0x4BF0 || !memchr(data+group,CONTRACT_REGION_END,0x4BF0-group)) return false;
-        contractOfficePlanetGroups[house]=contractOfficePlanetGroupStorage+group-0x4B8A;
-    }
     const uint16_t panels[]={0x4822,0x49DE},counts[]={2,3},menus[]={0x486F,0x4A15},menuCounts[]={2,6};
     MwPanelDescriptor *panelOwners[]={&contractOfficePanel,&contractActionsPanel};
     MwServiceCaption *labels[]={contractOfficeLabels,contractActionLabels};
@@ -2072,9 +1902,7 @@ MwUiMenu reserveAmmoShopMenu={reserveAmmoShopRecords,RESERVE_AMMO_MENU_ROWS,NULL
 
 static bool ImportReserveAmmoUiData(const uint8_t *data)
 {
-    reserveAmmoShopSelectedRow=MwReadNativeWord(data,0x4137);
-    reserveAmmoPreviewSelection=MwReadNativeWord(data,0x3F6E);
-    reserveAmmoSelling=data[0x4139];memcpy(reserveAmmoMechColours,data+0x3F70,sizeof(reserveAmmoMechColours));
+    memset(reserveAmmoMechColours, 0, sizeof(reserveAmmoMechColours));
     if (!ImportInitialString(data,0x413A,reserveAmmoBuyLabel,sizeof(reserveAmmoBuyLabel))
         || !ImportInitialString(data,0x413F,reserveAmmoSellLabel,sizeof(reserveAmmoSellLabel))) return false;
     for (uint16_t panelIndex=0;panelIndex<=CAMPAIGN_AMMO_FAMILY_COUNT;++panelIndex)
@@ -2110,16 +1938,6 @@ static bool ImportReserveAmmoUiData(const uint8_t *data)
             if (!ImportInitialString(data,caption+5,text,capacity)) return false;
             ImportInitialText(data,caption,display,text,0);panel->lines[line]=display;
         }
-        if (shop) continue;
-        uint16_t kinds=MwReadNativeWord(data,0x3F87+panelIndex*2),index=0;
-        do
-        {
-            if (index>=6) return false;
-            uint16_t kind=MwReadNativeWord(data,kinds+index*2);
-            reserveAmmoCompatibleMechs[panelIndex][index++]=kind;
-            if (kind==UINT16_MAX) break;
-            if (kind>=CAMPAIGN_MECH_KIND_COUNT) return false;
-        } while (true);
     }
     for (uint16_t index=0;index<RESERVE_AMMO_MENU_ROWS;++index)
     {
