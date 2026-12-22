@@ -19,9 +19,10 @@ void BtechUpdateTacticalNavigation(void)
     if (!activeUnitControl || !activeUnitPositionedObject) /* Port failsafe; not an original DOS exit. */ MW_PORT_FAILSAFE("Rejected condition: !activeUnitControl || !activeUnitPositionedObject");
     BtechUnitControlState *control=activeUnitControl;
     BtechPosition3D waypoint;
-    if (BtechHasNearbyVisibleThreat() && combatTickCounter)
+    uint16_t sideCursor;
+    if (BtechHasNearbyVisibleThreat(&sideCursor) && combatTickCounter)
     {
-        BtechSelectUnitTacticalState();
+        BtechSelectUnitTacticalState(sideCursor);
         if (control->trackedUnitOrSpecialSlot>=0)
         {
             uint16_t trackedTargetSlot=control->trackedUnitOrSpecialSlot;
@@ -39,11 +40,15 @@ void BtechUpdateTacticalNavigation(void)
                 for (uint16_t axis=0;axis<3;++axis) control->trackedPosition[axis]=unitControls[trackedTargetSlot].lastVisiblePosition[axis];
             }
         }
-        if (control->targetUnitSlot>=0)
+        /* 77F2 tests zero, so the commander takes the fallback unless
+         * defending. Slot 8 reads a positive picture word at D5F2 even
+         * after objective destruction. Slot -1 reads D2F5 in distance [6][0]. */
+        if (control->targetUnitSlot==COMBAT_SPECIAL_TARGET_SLOT) return;
+        if (control->targetUnitSlot!=0)
         {
             int16_t targetConditionOrBoundaryCode;
-            if (control->targetUnitSlot==COMBAT_SPECIAL_TARGET_SLOT)
-                targetConditionOrBoundaryCode=specialTargetObject && specialTargetDamageRemaining?COMBAT_CONDITION_SCORE_MINIMUM:COMBAT_MECH_DISABLED_VALUE;
+            if (control->targetUnitSlot==-1)
+                targetConditionOrBoundaryCode=(int16_t)(unitDistances[6][0]>>8);
             else
             {
                 if ((uint16_t)control->targetUnitSlot>=COMBAT_MECH_SLOTS)
@@ -130,8 +135,9 @@ void BtechUpdateTacticalNavigation(void)
 
 /* Reassess whether this MechWarrior should close, track, avoid or defend,
  * respecting lance orders, mission objectives and the decision countdown.
- * Retain the current heading when threats and orders supply no new direction. */
-void BtechSelectUnitTacticalState(void)
+ * 0810:7E3A shares BP-0E with 7B5A. Paths such as 81E0 reach 8305
+ * without writing it, so they steer using the preceding scan's cursor. */
+void BtechSelectUnitTacticalState(uint16_t selectedHeading)
 {
     if (!activeUnitControl || !activeUnitPositionedObject) /* Port failsafe; not an original DOS exit. */ MW_PORT_FAILSAFE("Rejected condition: !activeUnitControl || !activeUnitPositionedObject");
     BtechUnitControlState *control=activeUnitControl;
@@ -175,7 +181,7 @@ void BtechSelectUnitTacticalState(void)
             break;
         }
     }
-    uint16_t threatCount=0,strongestThreatHeadingIndex=0,selectedHeading=root->orientationC;
+    uint16_t threatCount=0,strongestThreatHeadingIndex=0;
     int16_t combinedThreatValue=0,strongestThreatSlot=-1;
     int16_t savedPlayerConditionScore=unitControls[0].conditionScoreOrExitCode;
     int16_t halfPlayerConditionScore=((uint16_t)savedPlayerConditionScore>>1)|((uint16_t)savedPlayerConditionScore&0x8000);

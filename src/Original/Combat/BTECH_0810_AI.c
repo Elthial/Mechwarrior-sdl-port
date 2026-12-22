@@ -7,12 +7,14 @@
 #include "mechwarrior/combat_import.h"
 #include "mechwarrior/combat_startup.h"
 #include "mechwarrior/combat_render.h"
+#include "mechwarrior/combat_video.h"
 #include <stdlib.h>
 
 /*0810:71ED. The actual non-player update chain, not a replacement AI tick.
  * Global control finishes one-past the eight records unless739C rebinds it. */
 void BtechUpdateAiMechUnits(void)
 {
+    uint16_t lastAnimationIndex=0;
     for (uint16_t slot=0;slot<COMBAT_MECH_SLOTS;++slot) unitControls[slot].targetSelectionCount=0;
     BtechRefreshLastVisibleUnitPositions();
     BtechRecalculateUnitConditionScoresAndExitCodes();
@@ -73,16 +75,16 @@ tacticalUpdate:
         }
 animate:
         {
-            BtechAdvanceUnitAnimationAndMovementMode();
+            lastAnimationIndex=BtechAdvanceUnitAnimationAndMovementMode();
             BtechSynchronizeMechRenderParts();
         }
     }
-    BtechCoordinateSpecialObjectiveUnits();
+    BtechCoordinateSpecialObjectiveUnits(lastAnimationIndex);
 }
 
 /*0810:739C. Side ZERO's signed rule gates the whole routine. Worklist targets
- * are consumed even when reassignment fails. Formation waypoints use terrain height. */
-void BtechCoordinateSpecialObjectiveUnits(void)
+ * are consumed even when reassignment fails. */
+void BtechCoordinateSpecialObjectiveUnits(uint16_t lastAnimationIndex)
 {
     if ((int16_t)sideObjectiveRules[0]<=OBJECTIVE_OPPOSE_WITHDRAWAL) return;
     if (!specialTargetObject) /* Port failsafe; not an original DOS exit. */ MW_PORT_FAILSAFE("Rejected condition: !specialTargetObject");
@@ -149,7 +151,10 @@ void BtechCoordinateSpecialObjectiveUnits(void)
         {
             destination.positionA=unitFormationPositions[slot].positionA;
             destination.positionB=unitFormationPositions[slot].positionB;
-            destination.positionC=(int16_t)BtechSampleTerrainOrSurfaceHeight(&destination);
+            /* 7731..774A copy only the planar coordinates. BP-3A/-38 retain
+             * SI and DI saved at 22B6:071A..071B during the last animation
+             * lookup. DI still points past the EGA dispatch table. */
+            destination.positionC=((uint32_t)COMBAT_NATIVE_GRAPHICS_DISPATCH_END<<16)|lastAnimationIndex;
         }
         else
         {

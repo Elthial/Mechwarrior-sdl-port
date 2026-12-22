@@ -54,10 +54,11 @@ uint16_t BtechShouldDisengageForWeaponsOrStructure(void)
 
 /*0810:7B5A. Special-target geometry precedes ordinary visibility checks.
  * Signed thresholds are sign-extended WORDs; equality is not nearby. */
-uint8_t BtechHasNearbyVisibleThreat(void)
+uint8_t BtechHasNearbyVisibleThreat(uint16_t *sideCursor)
 {
     if (!activeUnitControl || activeUnitControl->sideIndex>=2) /* Port failsafe; not an original DOS exit. */ MW_PORT_FAILSAFE("Rejected condition: !activeUnitControl || activeUnitControl->sideIndex>=2");
     BtechUnitControlState *control=activeUnitControl;
+    *sideCursor=TACTICAL_CONTROL_SIDE_START;
     if (sideObjectiveRules[control->sideIndex]==OBJECTIVE_SPECIAL_TARGET && specialTargetDamageRemaining)
     {
         if (!activeUnitPositionedObject || !specialTargetObject) /* Port failsafe; not an original DOS exit. */ MW_PORT_FAILSAFE("Rejected condition: !activeUnitPositionedObject || !specialTargetObject");
@@ -67,12 +68,16 @@ uint8_t BtechHasNearbyVisibleThreat(void)
     }
     if (control->unitSlot>=COMBAT_MECH_SLOTS) /* Port failsafe; not an original DOS exit. */ MW_PORT_FAILSAFE("Rejected condition: control->unitSlot>=COMBAT_MECH_SLOTS");
     for (uint16_t slot=0;slot<COMBAT_MECH_SLOTS;++slot)
+    {
+        /* 7C29 advances even on a hit, before the loop tests the found flag. */
+        *sideCursor+=TACTICAL_CONTROL_STRIDE;
         if (unitBindings[slot].mech && unitControls[slot].sideIndex!=control->sideIndex
             && unitVisibility[control->unitSlot][slot] && unitControls[slot].conditionScoreOrExitCode>COMBAT_CONDITION_SCORE_MINIMUM
             && (int32_t)unitDistances[control->unitSlot][slot]<(int16_t)control->twiceReadyWeaponRange)
         {
             return 1;
         }
+    }
     return 0;
 }
 
