@@ -1,5 +1,6 @@
 #include "mechwarrior/combat_pose.h"
-#include "mechwarrior/native_address.h"
+#include "mechwarrior/combat_installation.h"
+#include <string.h>
 
 BtechPoseKeyframe playerPoseKeyframes[PLAYER_POSE_KEYFRAMES];
 const BtechPoseKeyframe *playerPoseSequences[PLAYER_POSE_SEQUENCES];
@@ -16,46 +17,56 @@ BtechPooledWorldObject *activeUnitPositionedObject,*activeUnitTorsoObject;
 BtechMechState *activeMechState;
 BtechMechTemplate *activeMechTemplate;
 
-/* Executable IO only: forty authored eight-byte records and their directory.
- * Runtime uses ordinary keyframe references, not a near-address registry. */
-bool BtechImportPoseInitialData(const uint8_t *data,size_t bytes)
+void BtechInitializeFreshPoseOwners(void)
 {
-    if (!data || bytes<0xD1F0) return false;
-    if (MwReadNativeWord(data,0x7750) || MwReadNativeWord(data,0xC35C)
-        || MwReadNativeWord(data,0xC946) || MwReadNativeWord(data,0xD1EE)) return false;
+    /* 245E..250D. The directory uses nonsequential starts.
+     * Preserve the full bank and directory, including the idle zeroes. */
+    static const uint8_t frames[UNIT_ANIMATION_MAP_BYTES]={
+        0,1,2,2,3,4,5,0, 0,1,2,3,4,5,6,7, 0,1,2,1,0,1,2,3,
+        4,0,3,2,1,0,3,2, 2,3,4,0,5,4,4,5, 0,0,0,0,0,0,0,0
+    };
+    static const uint8_t starts[]={40,8,0,16,20,26,36,30,42};
+    static const uint8_t logical[]={1,8,7,4,5,4,4,5,3},parts[]={1,8,6,3,5,5,6,5,1};
+    static const uint16_t prefixes[]={0,1,2,3,4,4,2,4,0};
+    static const uint8_t available[COMBAT_MECH_TEMPLATES][UNIT_ANIMATION_SEQUENCES]={
+        {1,1,0,0,1,1,0,1,1},{1,1,1,0,1,1,1,1,1},
+        {1,1,1,0,1,1,1,1,1},{1,1,1,0,1,1,1,1,1},
+        {1,1,0,0,1,1,0,1,1},{1,1,0,0,1,1,0,1,1},
+        {1,1,0,0,1,1,0,1,1},{1,1,0,0,1,1,0,1,1}
+    };
+    memcpy(animationFrameMapStorage,frames,sizeof(frames));
+    memcpy(animationLogicalFrameCounts,logical,sizeof(logical));
+    memcpy(animationPartFrameCounts,parts,sizeof(parts));
+    memcpy(animationPrefixSequenceCounts,prefixes,sizeof(prefixes));
+    memcpy(chassisAnimationAvailability,available,sizeof(available));
+    for (unsigned sequence=0;sequence<UNIT_ANIMATION_SEQUENCES;++sequence)
+        animationFrameMaps[sequence]=&animationFrameMapStorage[starts[sequence]];
+
+    /* 250E..266D. The landing and jump pitches wrap as unsigned WORDs. */
+    static const BtechPoseKeyframe poses[PLAYER_POSE_KEYFRAMES]={
+        {0,0,0,0},{0,0,40,0},{0,0,0,0},{0,0,-20,0},
+        {0,0,0,0},{0,0,40,0},{0,0,0,0},{0,0,-20,0},
+        {0,0,-10,910},{0,-50,-30,1820},{0,-100,-130,4550},
+        {0,-300,-210,7280},{0,-350,-340,10920},{0,-400,-550,16380},
+        {0,-350,-340,10920},{0,-300,-210,7280},{0,-100,-130,4550},
+        {0,-50,-30,1820},{0,0,-10,910},
+        {0,-350,-340,10920},{0,-300,-210,7280},{0,-100,-130,4550},
+        {0,-300,-210,7280},{0,-350,-340,10920},{0,-400,-550,16380},
+        {0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},
+        {0,0,-50,(uint16_t)-546},{0,0,-100,(uint16_t)-1456},{0,0,-150,(uint16_t)-2730},
+        {0,0,-160,(uint16_t)-3640},{0,0,-140,(uint16_t)-3094},{0,0,-80,(uint16_t)-1820},{0,0,0,0},
+        {0,0,-200,(uint16_t)-1820},{0,0,-300,(uint16_t)-2730},
+        {0,0,-300,(uint16_t)-2730},{0,0,-200,(uint16_t)-1820}
+    };
+    static const uint8_t firstFrames[]={25,0,29,26,8,14,36,19};
+    static const uint16_t counts[]={1,8,7,3,6,5,4,6};
+    memcpy(playerPoseKeyframes,poses,sizeof(poses));
+    memcpy(playerPoseFrameCounts,counts,sizeof(counts));
+    for (unsigned sequence=0;sequence<PLAYER_POSE_SEQUENCES;++sequence)
+        playerPoseSequences[sequence]=&playerPoseKeyframes[firstFrames[sequence]];
+
     activeUnitPositionedObject=NULL;activeUnitTorsoObject=NULL;
     activeMechState=NULL;activeMechTemplate=NULL;
-    for (uint16_t byte=0;byte<UNIT_ANIMATION_MAP_BYTES;++byte)
-        animationFrameMapStorage[byte]=data[0x245E +byte];
-    for (uint16_t sequence=0;sequence<UNIT_ANIMATION_SEQUENCES;++sequence)
-    {
-        uint16_t offset=MwReadNativeWord(data,0x248E +sequence*2);
-        if (offset<0x245E || offset>=0x248E) return false;
-        animationFrameMaps[sequence]=&animationFrameMapStorage[offset-0x245E];
-        animationLogicalFrameCounts[sequence]=data[0x24A0+sequence];
-        animationPartFrameCounts[sequence]=data[0x24AA+sequence];
-        animationPrefixSequenceCounts[sequence]=MwReadNativeWord(data,0x24B4+sequence*2);
-    }
-    for (uint16_t chassis=0;chassis<COMBAT_MECH_TEMPLATES;++chassis)
-        for (uint16_t sequence=0;sequence<UNIT_ANIMATION_SEQUENCES;++sequence)
-            chassisAnimationAvailability[chassis][sequence]=data[0x24C6+chassis*UNIT_ANIMATION_SEQUENCES+sequence];
-    for (uint16_t frame=0;frame<PLAYER_POSE_KEYFRAMES;++frame)
-    {
-        uint16_t offset=0x250E +frame*PLAYER_POSE_KEYFRAME_BYTES;
-        playerPoseKeyframes[frame]=(BtechPoseKeyframe){(int16_t)MwReadNativeWord(data,offset),
-            (int16_t)MwReadNativeWord(data,offset+2),(int16_t)MwReadNativeWord(data,offset+4),MwReadNativeWord(data,offset+6)};
-    }
-    for (uint16_t sequence=0;sequence<PLAYER_POSE_SEQUENCES;++sequence)
-    {
-        uint16_t offset=MwReadNativeWord(data,0x264E +sequence*2);
-        if (offset<0x250E || offset>=0x264E || (offset-0x250E)%PLAYER_POSE_KEYFRAME_BYTES) return false;
-        playerPoseSequences[sequence]=&playerPoseKeyframes[(offset-0x250E)/PLAYER_POSE_KEYFRAME_BYTES];
-        playerPoseFrameCounts[sequence]=MwReadNativeWord(data,0x265E +sequence*2);
-    }
-    playerPoseDistanceAccumulator=MwReadNativeWord(data,0x5432);
-    playerPosePerturbationTicks=MwReadNativeWord(data,0x5434);
-    playerPoseSequence=MwReadNativeWord(data,0x5436);
-    playerPoseFrame=MwReadNativeWord(data,0x5438);
-    unidentifiedField26=MwReadNativeWord(data,0x543A);
-    return true;
+    playerPoseDistanceAccumulator=playerPosePerturbationTicks=0;
+    playerPoseSequence=playerPoseFrame=unidentifiedField26=0;
 }

@@ -109,7 +109,6 @@ void BtechWriteSelectionPixels(int16_t x,int16_t y,const uint32_t *pixels);
 uint16_t BtechTestSelectionMarkerPixels(const uint32_t *pixels);
 extern int16_t horizonPolygonX[4],horizonPolygonY[4];
 extern uint8_t targetSelectionProbeActive;
-bool BtechImportRenderInitialData(const uint8_t *data,size_t bytes);
 void BtechRenderObjectListVeneer(BtechCameraContext *camera,BtechWorldObjectPrefix *const *objects,int16_t count);
 void BtechRenderObjectList(BtechCameraContext *camera,BtechWorldObjectPrefix *const *objects,int16_t count);
 void BtechPrepareCameraContext(BtechCameraContext *camera);

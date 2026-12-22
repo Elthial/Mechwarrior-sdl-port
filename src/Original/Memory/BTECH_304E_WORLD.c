@@ -10,7 +10,6 @@
 #include "mechwarrior/combat_navigation.h"
 #include "mechwarrior/combat_tactics.h"
 #include "mechwarrior/combat_installation.h"
-#include "mechwarrior/native_address.h"
 #include <string.h>
 
 BtechChassisResourceBases chassisResourceBases;
@@ -78,7 +77,9 @@ BtechHeapWorldObject beamWorldObjects[COMBAT_BEAM_SLOTS];
 BtechRenderVariant ppcBeamVariant,laserBeamVariant;
 static BtechRenderPrimitive ppcBeamPrimitive,laserBeamPrimitive;
 static BtechRenderPolygon ppcBeamPolygons[2],laserBeamPolygons[2];
-static uint8_t beamVerticalTriangleIndices[4],beamHorizontalTriangleIndices[4];
+/* 27C2. Both beam styles reference the same two terminated lists. */
+static const uint8_t beamVerticalTriangleIndices[]={1,2,3,POLYGON_VERTEX_LIST_END};
+static const uint8_t beamHorizontalTriangleIndices[]={1,4,5,POLYGON_VERTEX_LIST_END};
 uint16_t defaultEffectResourceDeltas[7],machineGunEffectResourceDeltas[3];
 uint16_t *const effectResourceSequences[2]={defaultEffectResourceDeltas,machineGunEffectResourceDeltas};
 uint16_t shapeResourceBankCount;
@@ -93,79 +94,62 @@ uint8_t lzwPacketBytes[12];
 BtechLzwReaderWorkspace *borrowedArchiveWorkspace;
 uint8_t archiveStreamScratch[0x32];
 
-/* Installation IO, not a runtime memory mirror. Strings are resolved exactly
- * once from authored near directories. Runtime consumers use real C strings. */
-bool BtechImportWorldInitialData(const uint8_t *data,size_t bytes,const uint8_t *segment22B6,size_t segmentBytes)
+/* 06DC, 07C4, 07E4. Tile rows advance before columns. */
+static void InitializeWorldResources(void)
 {
-    if (!data || bytes<0x10000 || !segment22B6 || segmentBytes<0x6473) return false;
-    if (MwReadNativeWord(data,0x4A6C) || MwReadNativeWord(data,0x4A6E)) return false;
-    borrowedArchiveWorkspace=NULL;
-    memcpy(beamVerticalTriangleIndices,data+0x27C2,4);memcpy(beamHorizontalTriangleIndices,data+0x27C6,4);
-    if (beamVerticalTriangleIndices[3]!=POLYGON_VERTEX_LIST_END || beamHorizontalTriangleIndices[3]!=POLYGON_VERTEX_LIST_END) return false;
-    for (uint16_t style=0;style<2;++style)
+    static const char banks[COMBAT_MECH_TEMPLATES][16]={
+        "locpck","jenpck","phapck","shapck","rifpck","hampck","marpck","bmapck"
+    };
+    static const char suffixes[16][8]={"0","1","2","3","4","5","6","7","8","9","10","11","12","13","14","15"};
+    memcpy(sceneChassisBankNames,banks,sizeof(banks));
+    memcpy(terrainVariantFilenameSuffixes,suffixes,sizeof(suffixes));
+    for (unsigned tile=0;tile<TERRAIN_TILE_COUNT;++tile)
     {
-        uint16_t at=style?0x27FE:0x27E2,primitiveAt=MwReadNativeWord(data,at+2);
+        terrainTileGridRowBases[tile]=(tile%2)*TERRAIN_TILE_ROWS;
+        terrainTileGridColumnBases[tile]=(tile/2)*TERRAIN_TILE_COLUMNS;
+    }
+
+    /* 0FC8..1177. Fallen reference points in armour order, including
+     * both centre faces. Rifleman and Warhammer differ at the head. */
+    static const BtechBodyReferencePoint fallen[COMBAT_MECH_TEMPLATES][COMBAT_ARMOR_LOCATIONS]={
+        [COMBAT_TEMPLATE_LOCUST]={{-130,-115,-20},{130,-115,-20},{-90,-155,-220},{90,-155,-220},
+            {0,-105,-90},{0,-105,-90},{0,-105,-90},{0,-105,-90},{0,30,-155}},
+        [COMBAT_TEMPLATE_JENNER]={{-160,-380,-195},{160,-380,-195},{-80,-135,-125},{80,-135,-125},
+            {0,-365,-195},{0,-365,-5},{0,-365,-5},{0,-365,-5},{0,-410,-5}},
+        [COMBAT_TEMPLATE_PHOENIX_HAWK]={{-150,-305,-265},{150,-305,-265},{-65,-100,-220},{65,-100,-220},
+            {0,-295,-240},{0,-295,-240},{0,-295,-240},{0,-295,-240},{0,-410,-260}},
+        [COMBAT_TEMPLATE_SHADOW_HAWK]={{-150,-250,-245},{150,-250,-245},{-70,-100,-200},{70,-100,-200},
+            {0,-300,-220},{0,-300,-220},{0,-300,-220},{0,-300,-220},{0,-425,-200}},
+        [COMBAT_TEMPLATE_RIFLEMAN]={{-220,-425,-345},{220,-425,-345},{-75,-188,-300},{75,-188,-300},
+            {0,-470,-345},{0,-470,-345},{0,-470,-345},{0,-470,-345},{0,-465,-250}},
+        [COMBAT_TEMPLATE_WARHAMMER]={{-220,-425,-345},{220,-425,-345},{-75,-188,-300},{75,-188,-300},
+            {0,-470,-345},{0,-470,-345},{0,-470,-345},{0,-470,-345},{0,-600,-274}},
+        [COMBAT_TEMPLATE_MARAUDER]={{-255,0,-400},{255,0,-400},{-145,-140,-385},{145,-140,-385},
+            {0,125,-170},{0,125,-170},{0,125,-170},{0,125,-170},{0,105,-250}},
+        [COMBAT_TEMPLATE_BATTLEMASTER]={{-225,-510,-420},{225,-510,-420},{-90,-215,-385},{90,-215,-385},
+            {0,-690,-350},{0,-690,-350},{0,-690,-350},{0,-690,-350},{0,-850,-335}}
+    };
+    memcpy(fallenBodyReferenceBanks,fallen,sizeof(fallen));
+
+    /* 0E96, 0EA4 and 2342. The final resource delta is shared. */
+    static const uint16_t ordinary[]={2,3,4,5,6,7,23},machineGun[]={8,9,23},damage[]={13,12,11,10};
+    memcpy(defaultEffectResourceDeltas,ordinary,sizeof(ordinary));
+    memcpy(machineGunEffectResourceDeltas,machineGun,sizeof(machineGun));
+    memcpy(bodyDamageEffectResourceDeltas,damage,sizeof(damage));
+
+    /* 27CA..2801. One primitive with two crossed triangles per variant. */
+    for (unsigned style=0;style<2;++style)
+    {
         BtechRenderVariant *variant=style?&laserBeamVariant:&ppcBeamVariant;
         BtechRenderPrimitive *primitive=style?&laserBeamPrimitive:&ppcBeamPrimitive;
         BtechRenderPolygon *polygons=style?laserBeamPolygons:ppcBeamPolygons;
-        if (primitiveAt>0xFFF8 || MwReadNativeWord(data,at)!=1 || data[primitiveAt+1]!=RENDER_PRIMITIVE_POLYGON || MwReadNativeWord(data,primitiveAt+2)!=2) return false;
+        uint8_t colour=style?14:5;
+        polygons[0]=(BtechRenderPolygon){POLYGON_FILLED,0,0,colour,colour,UINT8_MAX,beamVerticalTriangleIndices};
+        polygons[1]=(BtechRenderPolygon){POLYGON_FILLED,0,0,colour,colour,UINT8_MAX,beamHorizontalTriangleIndices};
+        *primitive=(BtechRenderPrimitive){1,RENDER_PRIMITIVE_POLYGON,.polygonPayload={2,polygons}};
         *variant=(BtechRenderVariant){1,primitive};
-        primitive->scaleLimit=data[primitiveAt];primitive->kind=data[primitiveAt+1];
-        primitive->polygonPayload=(BtechRenderPolygonPayload){2,polygons};
-        uint16_t polygonAt=MwReadNativeWord(data,primitiveAt+4);
-        for (uint16_t polygon=0;polygon<2;++polygon,polygonAt+=8)
-        {
-            if (polygonAt>0xFFF8 || MwReadNativeWord(data,polygonAt+6)!=(polygon?0x27C6:0x27C2)) return false;
-            polygons[polygon]=(BtechRenderPolygon){data[polygonAt],data[polygonAt+1],data[polygonAt+2],data[polygonAt+3],data[polygonAt+4],data[polygonAt+5],polygon?beamHorizontalTriangleIndices:beamVerticalTriangleIndices};
-        }
     }
-    for (uint16_t chassis=0;chassis<COMBAT_MECH_TEMPLATES;++chassis)
-        for (uint16_t location=0;location<COMBAT_ARMOR_LOCATIONS;++location)
-        {
-            uint16_t at=0x0FC8+chassis*0x36+location*6;
-            fallenBodyReferenceBanks[chassis][location]=(BtechBodyReferencePoint){(int16_t)MwReadNativeWord(data,at),(int16_t)MwReadNativeWord(data,at+2),(int16_t)MwReadNativeWord(data,at+4)};
-        }
-    for (uint16_t frame=0;frame<COMBAT_BODY_EFFECT_FRAMES;++frame) bodyDamageEffectResourceDeltas[frame]=MwReadNativeWord(data,0x2342+frame*2);
-    /* Authored near directory is resolved at installation IO, not every frame. */
-    if (MwReadNativeWord(data,0x0EAA)!=0x0E96 || MwReadNativeWord(data,0x0EAC)!=0x0EA4) return false;
-    for (uint16_t frame=0;frame<7;++frame) defaultEffectResourceDeltas[frame]=MwReadNativeWord(data,0x0E96+frame*2);
-    for (uint16_t frame=0;frame<3;++frame) machineGunEffectResourceDeltas[frame]=MwReadNativeWord(data,0x0EA4+frame*2);
-    for (uint16_t tile=0;tile<TERRAIN_TILE_COUNT;++tile)
-    {
-        terrainTileGridRowBases[tile]=MwReadNativeWord(data,0x07E4+tile*2);
-        terrainTileGridColumnBases[tile]=MwReadNativeWord(data,0x07EC+tile*2);
-    }
-    for (uint16_t variant=0;variant<16;++variant)
-    {
-        uint16_t offset=MwReadNativeWord(data,0x07C4+variant*2);
-        const uint8_t *end=memchr(data+offset,0,0x10000-offset);
-        if (!end || (size_t)(end-data-offset)>=sizeof(terrainVariantFilenameSuffixes[variant])) return false;
-        memcpy(terrainVariantFilenameSuffixes[variant],data+offset,(size_t)(end-data-offset)+1);
-    }
-    for (uint16_t chassis=0;chassis<8;++chassis)
-    {
-        uint16_t offset=MwReadNativeWord(data,0x06DC+chassis*2);
-        const uint8_t *end=memchr(data+offset,0,0x10000-offset);
-        if (!end || (size_t)(end-data-offset)>=sizeof(sceneChassisBankNames[chassis])) return false;
-        memcpy(sceneChassisBankNames[chassis],data+offset,(size_t)(end-data-offset)+1);
-    }
-    for (uint16_t index=0;index<0x200;++index) headingRatioAngles[index]=MwReadNativeWord(segment22B6,0x6073+index*2);
-    for (uint16_t index=0;index<0x801;++index) orientationCosines[index]=MwReadNativeWord(segment22B6,0x486D+index*2);
-    for (uint16_t index=0;index<0x402;++index) coefficientAngles[index]=MwReadNativeWord(segment22B6,0x586F+index*2);
-    memcpy(vertexNearPlaneState,segment22B6+0x312C,sizeof(vertexNearPlaneState));
-    memcpy(polygonShadeDeltas,segment22B6+0x476D,sizeof(polygonShadeDeltas));
-    memcpy(polygonVertexIndices,segment22B6+0x4617,sizeof(polygonVertexIndices));
-    uint32_t *wideCoordinates[]={wideScreenX,wideScreenY,widePolygonWorkX,widePolygonWorkY};
-    for (uint16_t axis=0;axis<4;++axis)
-        for (uint16_t vertex=0;vertex<WIDE_POLYGON_VERTICES;++vertex)
-            wideCoordinates[axis][vertex]=MwReadNativeWord(segment22B6,0x462D+axis*0x50+vertex*4)
-                |((uint32_t)MwReadNativeWord(segment22B6,0x462F+axis*0x50+vertex*4)<<16);
-    BtechGeometryCoordinateCache *coordinateCaches[]={&geometryViewX,&geometryViewDepth,&geometryViewZ,&geometryProjectedX,&geometryProjectedY};
-    for (uint16_t axis=0;axis<5;++axis)
-        for (uint16_t word=0;word<GEOMETRY_CACHE_VERTICES*2;++word)
-            coordinateCaches[axis]->words[word]=MwReadNativeWord(segment22B6,0x322B+axis*0x3FC+word*2);
-    memcpy(&scenarioSelectors,data+0x7D6A,sizeof(scenarioSelectors));
-    return true;
+    borrowedArchiveWorkspace=NULL;
 }
 
 static void InitializeWeaponTables(void)
@@ -234,6 +218,7 @@ void BtechInitializeFreshWorldOwners(void)
     memcpy(boundaryMaskByCode,masks,sizeof(masks));
     opposingSideFirstUnitSlots[0]=COMBAT_LANCE_SLOTS;
     opposingSideFirstUnitSlots[1]=0;
+    InitializeWorldResources();
     InitializeWeaponTables();
     bodyReferenceWorldPosition=(BtechPosition3D){0};
     jumpGroundHeight=0;

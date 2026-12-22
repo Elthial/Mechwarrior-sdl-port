@@ -6,7 +6,7 @@
 
 enum { BTECH_IMAGE_LOAD_SELECTOR=0x0810,BTECH_IMAGE_BYTES=0x2D2C0,
     BTECH_PACKED_BYTES=0x2A8BB,BTECH_DATA_IMAGE_OFFSET=0x283E0,
-    BTECH_TONE_IMAGE_OFFSET=0x27DB0,BTECH_GEOMETRY_IMAGE_OFFSET=0x1AA60,
+    BTECH_TONE_IMAGE_OFFSET=0x27DB0,
     BTECH_BSS_START=0x4EDC,BTECH_BSS_END=0xD5E0 };
 /* Temporary binary IO result, never a live game memory mirror. Caller frees
  * the image after projecting its authored fields into their typed owners. */
@@ -16,6 +16,11 @@ bool BtechHostLoadInitialData(const char *executablePath);
 /* Host EXEC/CRT data projections, NOT additional native game procedures. */
 void BtechInitializeFreshMechOwners(void);
 void BtechInitializeFreshWorldOwners(void);
+void BtechInitializeFreshGeometryOwners(void);
+void BtechInitializeFreshVideoOwners(void);
+void BtechInitializeFreshPoseOwners(void);
+void BtechInitializeFreshRenderOwners(void);
+void BtechInitializeFreshPolygonOwners(void);
 void BtechInitializeFreshStartupOwners(void);
 void BtechInitializeFreshRuntimeOwners(void);
 void BtechHostDiscardChildData(void);

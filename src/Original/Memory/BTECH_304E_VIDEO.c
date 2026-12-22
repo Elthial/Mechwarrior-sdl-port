@@ -1,5 +1,6 @@
 #include "mechwarrior/combat_video.h"
-#include "mechwarrior/native_address.h"
+#include "mechwarrior/combat_installation.h"
+#include <string.h>
 
 const uint8_t glyphTailMasks[8]={0xFF,0x80,0xC0,0xE0,0xF0,0xFF,0xFC,0xFE};
 const char errorCardNotFound[]="card not found";
@@ -66,97 +67,92 @@ uint16_t egaBitmapRoundedEndX,egaBitmapShiftPhase;
 uint8_t egaBitmapClipSides;
 uint16_t egaBitmapSourceRowSkip,egaBitmapDestinationRowSkip,egaBitmapPlaneStride;
 
-/* EXEPACK data projection, not a runtime segment mirror. The shipped font
- * directory/metrics are ZERO: an early fatal message has no default font.
- * Do not borrow the campaign font or manufacture a BIOS font fallback. */
-bool BtechImportVideoInitialData(const uint8_t *data,size_t bytes)
+void BtechInitializeFreshVideoOwners(void)
 {
-    if (!data || bytes<0x4EDC) return false;
-    for (uint16_t slot=0;slot<COMBAT_FONT_SLOTS;++slot)
-    {
-        if (MwReadNativeWord(data,0x2ED4+slot*2)) return false;
-        fonts[slot]=(BtechFont){0};
-        fontAdvanceWidths[slot]=data[0x2E84+slot];combatFontHeights[slot]=data[0x2E98+slot];
-        fontFirstCharacters[slot]=data[0x2EAC+slot];fontCharacterCounts[slot]=data[0x2EC0+slot];
-    }
-    if (MwReadNativeWord(data,0x3F38)!=0x0006 || MwReadNativeWord(data,0x3F3A)!=0x1BF5) return false;
-    graphicsDrawGlyph=BtechGraphicsNoOperation;
-    /* Other authored RETF dispatch entries have no typed callable adapter
-     * before installation. Startup must select a real backend first. */
-    graphicsLoadFont=NULL;graphicsLoadPalette=NULL;graphicsSelectPalette=NULL;
-    graphicsBitmapStorageSize=NULL;graphicsPrepareBitmapList=NULL;
-    graphicsDrawBitmap=NULL;
-    egaBitmapRoundedEndX=MwReadNativeWord(data,0x46E6);egaBitmapShiftPhase=MwReadNativeWord(data,0x46E8);
-    egaBitmapClipSides=data[0x46EA];egaBitmapSourceRowSkip=MwReadNativeWord(data,0x46EB);
-    egaBitmapDestinationRowSkip=MwReadNativeWord(data,0x46ED);egaBitmapPlaneStride=MwReadNativeWord(data,0x46EF);
-    graphicsCaptureStorageSize=NULL;
-    graphicsUploadPackedScreenRegion=NULL;graphicsUploadAlternateScreenRegion=NULL;
-    graphicsPresentRectangle=NULL;
-    egaScreenUploadColumns=MwReadNativeWord(data,0x4724);
-    egaScreenUploadRowSkip=MwReadNativeWord(data,0x4726);egaScreenUploadRowsRemaining=MwReadNativeWord(data,0x4728);
-    graphicsColourMode=data[0x2E6F];
-    graphicsWritePixel=NULL;graphicsReadPixel=NULL;graphicsSetOverscanColour=NULL;
-    graphicsCopyScreenRectangle=NULL;
-    graphicsSwapScreenPages=NULL;
-    for (uint16_t bit=0;bit<8;++bit) egaPixelBitMasks[bit]=data[0x46D4+bit];
-    egaLinePixelMask=data[0x46DC];egaLineRunLength=MwReadNativeWord(data,0x46DD);
-    egaLineFractionStep=MwReadNativeWord(data,0x46DF);egaLineRemainingBeforeRun=MwReadNativeWord(data,0x46E1);egaLineFractionAccumulator=MwReadNativeWord(data,0x46E3);
-    /* Actual image/BSS IO boundary; runtime consumers use typed rows. */
-    for (uint16_t scheme=0;scheme<COMBAT_HUD_COLOUR_SCHEMES;++scheme)
-        for (uint16_t landscape=0;landscape<COMBAT_LANDSCAPES;++landscape)
+    /* 1E88. Desert, tropical and arctic rows in each HUD colour scheme. */
+    static const BtechLandscapeCameraColourRow colours[COMBAT_HUD_COLOUR_SCHEMES][COMBAT_LANDSCAPES]={
         {
-            BtechLandscapeCameraColourRow *row=&landscapeCameraColourRows[scheme][landscape];
-            uint16_t offset=0x1E88+scheme*0x5A+landscape*0x1E;
-            row->playerFillPaletteA=data[offset];row->unidentifiedField2=data[offset+1];
-            row->sharedFillPaletteB=data[offset+2];
-            row->unidentifiedField3=data[offset+3];row->unidentifiedField4[0]=data[offset+4];row->unidentifiedField4[1]=data[offset+5];
-            row->mapBoundaryColour=MwReadNativeWord(data,offset+6);row->mapRetreatBoundaryColour=MwReadNativeWord(data,offset+8);
-            for (uint16_t unit=0;unit<5;++unit) row->unitMarkerColours[unit]=MwReadNativeWord(data,offset+0x0A+unit*2);
-            row->orderTrackingLineColour=MwReadNativeWord(data,offset+0x14);
-            row->hudReticleColour=data[offset+0x16];row->unidentifiedField11=data[offset+0x17];
-            row->headingTickPaletteIndex=MwReadNativeWord(data,offset+0x18);
-            for (uint16_t byte=0;byte<sizeof(row->unidentifiedField12);++byte) row->unidentifiedField12[byte]=data[offset+0x1A+byte];
+            {15,0,6,0,{2,0},15,10,{15,9,11,10,12},10,2,0,2,{2,0,12,0}},
+            {9,0,2,0,{11,0},15,10,{15,9,11,10,12},10,11,0,11,{11,0,12,0}},
+            {11,0,15,0,{9,0},8,10,{0,9,11,10,12},10,2,0,2,{2,0,12,0}}
+        },{
+            {15,0,4,0,{11,0},15,11,{3,3,3,3,0},0,11,0,1,{11,0,0,0}},
+            {11,0,4,0,{15,0},15,11,{3,3,3,3,0},0,15,0,3,{15,0,0,0}},
+            {11,0,15,0,{4,0},0,11,{1,1,1,1,2},0,4,0,2,{4,0,0,0}}
         }
-    for (uint16_t landscape=0;landscape<COMBAT_LANDSCAPES;++landscape) landscapePaletteSlots[landscape]=0;
+    };
+    memcpy(landscapeCameraColourRows,colours,sizeof(colours));
+    memset(landscapePaletteSlots,0,sizeof(landscapePaletteSlots));
     damagePaletteSlot=0;
     playerCameraFillASuppressed=0;inspectionReloadPending=0;inspectionSetupComplete=0;
-    for (uint16_t slot=0;slot<COMBAT_BITMAP_LISTS;++slot)
+
+    /* 2E50. The viewport already covers the screen before mode selection. */
+    textForegroundColour=textBackgroundColour=textTransparentBackground=0;
+    clipMinimumX=clipMinimumY=0;
+    clipMaximumX=COMBAT_SCREEN_WIDTH-1;
+    clipMaximumY=COMBAT_SCREEN_HEIGHT-1;
+    screenPolygonNeedsClip=0;
+    drawPolygonFilled=1;
+    drawLineColour=drawFillColour=0;
+    egaBitmapEnabledPlanes=COMBAT_EGA_PLANE_MASK_ALL;
+    videoScratchPageSelector=backPageSelector=frontPageSelector=0;
+    copySourcePageSelector=drawPageSelector=0;
+    pcjrTandyCompatible=graphicsColourMode=videoColourCount=0;
+    combatRendererKind=COMBAT_VIDEO_AUTO;
+    drawColourPattern=spanPrimaryPattern=spanSecondaryPattern=spanAlternationState=0;
+    textForegroundPattern=textBackgroundPattern=0;
+
+    /* 2E84..2EFB. No default font for an early fatal message. */
+    for (unsigned slot=0;slot<COMBAT_FONT_SLOTS;++slot)
+    {
+        fonts[slot]=(BtechFont){0};
+        fontAdvanceWidths[slot]=combatFontHeights[slot]=0;
+        fontFirstCharacters[slot]=fontCharacterCounts[slot]=0;
+    }
+    memset(graphicsRowOffsets,0,sizeof(graphicsRowOffsets));
+    memset(herculesDisplayRowOffsets,0,sizeof(herculesDisplayRowOffsets));
+    memset(paletteSlotIds,0,sizeof(paletteSlotIds));
+    memset(palettePrimarySlots,0,sizeof(palettePrimarySlots));
+    memset(paletteSecondarySlots,0,sizeof(paletteSecondarySlots));
+    memset(graphicsColourPatterns,0,sizeof(graphicsColourPatterns));
+
+    /* 3F34. Only the glyph RETF has a pre-install typed entry. Discard
+     * every old adapter binding, including capture and restore. */
+    graphicsDrawGlyph=BtechGraphicsNoOperation;
+    graphicsLoadFont=NULL;graphicsLoadPalette=NULL;graphicsSelectPalette=NULL;
+    graphicsBitmapStorageSize=NULL;graphicsPrepareBitmapList=NULL;graphicsDrawBitmap=NULL;
+    graphicsCaptureStorageSize=NULL;graphicsCaptureRectangle=NULL;graphicsRestoreRectangle=NULL;
+    graphicsUploadPackedScreenRegion=NULL;graphicsUploadAlternateScreenRegion=NULL;
+    graphicsPresentRectangle=NULL;
+    graphicsWritePixel=NULL;graphicsReadPixel=NULL;graphicsSetOverscanColour=NULL;
+    graphicsCopyScreenRectangle=NULL;graphicsSwapScreenPages=NULL;
+    graphicsFillSolidSpan=NULL;graphicsFillAlternatingSpan=NULL;
+    shapeSpanCallback=(BtechShapeSpanCallback){0};
+    videoAdapterAllowedMask=UINT8_MAX;
+
+    /* 401C, 46D2, 4702. The two EGA edge tables are separate from the
+     * polygon masks, even though they have the same initial values. */
+    ellipsePageSelector=0;
+    memset(ellipseLeftInsets,0,sizeof(ellipseLeftInsets));
+    memset(ellipseBorderWidths,0,sizeof(ellipseBorderWidths));
+    memset(ellipseInteriorWidths,0,sizeof(ellipseInteriorWidths));
+    glyphTailMask=0;
+    for (unsigned bit=0;bit<8;++bit)
+    {
+        egaPixelBitMasks[bit]=0x80u>>bit;
+        egaSpanLeadingMasks[bit]=UINT8_MAX>>bit;
+        egaSpanTrailingMasks[bit]=(uint8_t)~egaSpanLeadingMasks[bit];
+    }
+    egaLinePixelMask=0;
+    egaLineRunLength=egaLineFractionStep=egaLineRemainingBeforeRun=egaLineFractionAccumulator=0;
+    egaBitmapRoundedEndX=egaBitmapShiftPhase=egaBitmapClipSides=0;
+    egaBitmapSourceRowSkip=egaBitmapDestinationRowSkip=egaBitmapPlaneStride=0;
+    egaSpanPrimaryColour=egaSpanSecondaryColour=0;
+    egaFontBuffer=NULL;egaFontChunkCounter=0;
+    egaScreenUploadColumns=egaScreenUploadRowSkip=egaScreenUploadRowsRemaining=0;
+
+    for (unsigned slot=0;slot<COMBAT_BITMAP_LISTS;++slot)
     {bitmapRegistryCounts[slot]=0;bitmapRegistryLists[slot]=NULL;}
-    promptBitmaps=NULL; // Native fresh-child BSS, not a selective combat reset.
-    pointPictures=NULL;smallMechPictures=NULL;strutPictures=NULL;
-    cockpitPictures=NULL;hudGlyphPictures=NULL;inspectionDamagePictures=NULL;
-    if (MwReadNativeWord(data,0x4714)) return false;
-    egaFontBuffer=NULL;egaFontChunkCounter=MwReadNativeWord(data,0x4716);
-    for (uint16_t slot=0;slot<COMBAT_PALETTE_SLOTS;++slot) paletteSlotIds[slot]=data[0x3796+slot];
-    textForegroundColour=data[0x2E50];textBackgroundColour=data[0x2E51];
-    textTransparentBackground=data[0x2E52];screenPolygonNeedsClip=data[0x2E5B];
-    drawPolygonFilled=data[0x2E5C];egaBitmapEnabledPlanes=data[0x2E5F];
-    drawLineColour=data[0x2E5D];drawFillColour=data[0x2E5E];
-    drawColourPattern=MwReadNativeWord(data,0x2E72);spanPrimaryPattern=MwReadNativeWord(data,0x2E74);
-    spanSecondaryPattern=MwReadNativeWord(data,0x2E76);spanAlternationState=MwReadNativeWord(data,0x2E7A);
-    for (uint16_t i=0;i<8;++i) {egaSpanLeadingMasks[i]=data[0x4702+i];egaSpanTrailingMasks[i]=data[0x470A+i];}
-    egaSpanPrimaryColour=data[0x4712];egaSpanSecondaryColour=data[0x4713];
-    graphicsFillSolidSpan=NULL;graphicsFillAlternatingSpan=NULL;shapeSpanCallback=(BtechShapeSpanCallback){0};
-    clipMinimumX=(int16_t)MwReadNativeWord(data,0x2E53);clipMaximumX=(int16_t)MwReadNativeWord(data,0x2E55);
-    clipMinimumY=(int16_t)MwReadNativeWord(data,0x2E57);clipMaximumY=(int16_t)MwReadNativeWord(data,0x2E59);
-    videoScratchPageSelector=MwReadNativeWord(data,0x2E60);backPageSelector=MwReadNativeWord(data,0x2E62);
-    frontPageSelector=MwReadNativeWord(data,0x2E64);copySourcePageSelector=MwReadNativeWord(data,0x2E66);
-    drawPageSelector=MwReadNativeWord(data,0x2E68);videoColourCount=data[0x2E71];
-    pcjrTandyCompatible=data[0x2E6C];combatRendererKind=data[0x2E6D];
-    textForegroundPattern=data[0x2E78];textBackgroundPattern=data[0x2E79];
-    glyphTailMask=data[0x46D2];videoAdapterAllowedMask=data[0x3FC5];
-    ellipsePageSelector=MwReadNativeWord(data,0x4151);
-    for (uint16_t row=0;row<COMBAT_ELLIPSE_ROWS;++row)
-    {ellipseLeftInsets[row]=data[0x401C+row];ellipseBorderWidths[row]=data[0x4083+row];ellipseInteriorWidths[row]=data[0x40EA+row];}
-    for (uint16_t row=0;row<COMBAT_SCREEN_HEIGHT;++row) graphicsRowOffsets[row]=MwReadNativeWord(data,0x334E +row*2);
-    for (uint16_t row=0;row<0x15C;++row) herculesDisplayRowOffsets[row]=MwReadNativeWord(data,0x34DE +row*2);
-    for (uint16_t slot=0;slot<COMBAT_PALETTE_SLOTS;++slot)
-        for (uint16_t colour=0;colour<COMBAT_PALETTE_WORDS;++colour)
-        {
-            uint16_t offset=(slot*COMBAT_PALETTE_WORDS+colour)*2;
-            palettePrimarySlots[slot][colour]=MwReadNativeWord(data,0x37B4+offset);
-            paletteSecondarySlots[slot][colour]=MwReadNativeWord(data,0x3A34+offset);
-            graphicsColourPatterns[slot*COMBAT_PALETTE_WORDS+colour]=MwReadNativeWord(data,0x3CB4+offset);
-        }
-    return true;
+    promptBitmaps=pointPictures=smallMechPictures=strutPictures=NULL;
+    cockpitPictures=hudGlyphPictures=inspectionDamagePictures=NULL;
 }

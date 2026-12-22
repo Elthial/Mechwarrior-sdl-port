@@ -290,14 +290,14 @@ bool BtechHostLoadInitialData(const char *executablePath)
     BtechInitializeFreshMechOwners();
     BtechInitializeFreshWorldOwners();
     BtechInitializeFreshSceneOwners();
-    loaded=BtechImportWorldInitialData(data,0x10000,image+BTECH_GEOMETRY_IMAGE_OFFSET,BTECH_IMAGE_BYTES-BTECH_GEOMETRY_IMAGE_OFFSET)
-        && BtechImportSoundInitialData(data,0x10000)
+    BtechInitializeFreshGeometryOwners();
+    BtechInitializeFreshVideoOwners();
+    BtechInitializeFreshPoseOwners();
+    BtechInitializeFreshRenderOwners();
+    BtechInitializeFreshPolygonOwners();
+    loaded=BtechImportSoundInitialData(data,0x10000)
         && BtechImportToneInitialData(data,0x10000,image+BTECH_TONE_IMAGE_OFFSET,BTECH_IMAGE_BYTES-BTECH_TONE_IMAGE_OFFSET)
-        && BtechImportVideoInitialData(data,0x10000)
         && BtechImportOrderInitialData(data,0x10000)
-        && BtechImportCockpitInitialData(data,0x10000)
-        && BtechImportPoseInitialData(data,0x10000)
-        && BtechImportRenderInitialData(data,0x10000)
-        && BtechImportPolygonInitialData(data,0x10000);
+        && BtechImportCockpitInitialData(data,0x10000);
     free(data);free(image);return loaded;
 }

@@ -167,7 +167,6 @@ extern uint8_t (*btechHostReadVideoByte)(uint16_t page,uint16_t offset);
 extern void (*btechHostWriteVideoByte)(uint16_t page,uint16_t offset,uint8_t value);
 extern void (*btechHostWritePortWord)(uint16_t port,uint16_t value);
 extern void (*btechHostSetPaletteRegister)(uint8_t index,uint8_t colour); /* INT10 AX1000. */
-bool BtechImportVideoInitialData(const uint8_t *data,size_t bytes);
 uint16_t BtechSelectCombatRenderer(uint8_t adapterOverride,uint8_t allowedMask);
 uint16_t BtechDetectVideoAdapter(void);
 uint16_t BtechGetBiosDisplayAdapterBits(void);

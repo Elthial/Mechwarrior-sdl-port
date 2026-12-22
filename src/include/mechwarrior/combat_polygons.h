@@ -24,7 +24,6 @@ extern uint16_t polygonPreviousVertexX,polygonPreviousVertexY,polygonOutlineVert
 extern uint8_t egaPolygonLeadingMasks[8],egaPolygonTrailingMasks[8],egaSpanHighColour,egaSpanLowColour;
 extern uint16_t egaSpanRowsRemaining;
 extern void (*graphicsFillPolygonSpans)(const BtechPolygonSpan *header);
-bool BtechImportPolygonInitialData(const uint8_t *data,size_t bytes);
 BtechPolygonSpan *BtechDrawScreenPolygon(int16_t count,const int16_t *x,const int16_t *y);
 void BtechClipScreenPolygonToViewport(void);
 void BtechAccumulateVerticalPolygonEdge(int16_t firstY,int16_t fixedX,int16_t secondY);
