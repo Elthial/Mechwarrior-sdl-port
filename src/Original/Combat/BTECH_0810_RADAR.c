@@ -4,6 +4,8 @@
 #include "mechwarrior/combat_import.h"
 #include "mechwarrior/combat_render.h"
 #include "mechwarrior/combat_ballistics.h"
+#include "mechwarrior/combat_runtime.h"
+#include "mechwarrior/native_address.h"
 #include <stdlib.h>
 
 /*0810:65E2. Signed sensor damage chooses radar or an empty coloured panel. */
@@ -61,11 +63,22 @@ void BtechDrawHeadingRadar(void)
             if (!unitVisibility[0][slot]) continue;
             paletteIndex=hudColourSchemeIndex?Combat_Pal_EGA_Green:Combat_Pal_EGA_LightRed;
         }
-        /* Do not repair671B by silently skipping absent eligible contacts. */
-        if (!unitBindings[slot].torso) /* Port failsafe; not an original DOS exit. */ MW_PORT_FAILSAFE("Rejected condition: !unitBindings[slot].torso");
-        const BtechPosition3D *contact=&unitBindings[slot].torso->object.prefix.position;
-        int16_t relativeX=(int16_t)BtechShiftSignedDwordRight(contact->positionA-player->position.positionA,(uint8_t)radarRangeShift);
-        int16_t relativeY=(int16_t)BtechShiftSignedDwordRight(contact->positionB-player->position.positionB,(uint8_t)radarRangeShift);
+        uint32_t contactX,contactY;
+        if (unitBindings[slot].torso)
+        {
+            const BtechPosition3D *contact=&unitBindings[slot].torso->object.prefix.position;
+            contactX=contact->positionA;contactY=contact->positionB;
+        }
+        else
+        {
+            /* A zero torso offset reads DS:0008 and DS:000C, the first
+             * two DWORDs of the runtime notice. Keep the normal projection. */
+            const uint8_t *notice=runtimePrefix.copyrightBytes;
+            contactX=MwReadNativeWord(notice,0)|((uint32_t)MwReadNativeWord(notice,2)<<16);
+            contactY=MwReadNativeWord(notice,4)|((uint32_t)MwReadNativeWord(notice,6)<<16);
+        }
+        int16_t relativeX=(int16_t)BtechShiftSignedDwordRight(contactX-player->position.positionA,(uint8_t)radarRangeShift);
+        int16_t relativeY=(int16_t)BtechShiftSignedDwordRight(contactY-player->position.positionB,(uint8_t)radarRangeShift);
         BtechRotateSignedWordPair(&relativeX,&relativeY,(uint16_t)(0-heading));
         int32_t absoluteX=relativeX==INT16_MIN?INT16_MAX:relativeX<0?-(int32_t)relativeX:relativeX;
         int32_t absoluteY=relativeY==INT16_MIN?INT16_MAX:relativeY<0?-(int32_t)relativeY:relativeY;

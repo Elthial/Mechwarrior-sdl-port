@@ -5,6 +5,8 @@
 #include "mechwarrior/combat_cockpit.h"
 #include "mechwarrior/combat_input.h"
 #include "mechwarrior/combat_tactics.h"
+#include "mechwarrior/combat_runtime.h"
+#include "mechwarrior/native_address.h"
 #include <stdlib.h>
 
 /*17FB:1927. Genuine FAR three-WORD DWORD/shift entry. Signed nonpositive
@@ -131,6 +133,16 @@ void BtechSeedSelectedOrderTracking(void)
     control->navigationReferenceSlot=control->trackedUnitOrSpecialSlot;
 }
 
+/* With a zero panel offset the editor uses DS:0000 (also the sound
+ * fallback), DS:0016 and DS:001E. The runtime notice starts at DS:0008. */
+enum { EMPTY_PANEL_CONDITION=0x16 - COMBAT_RUNTIME_NOTICE_OFFSET,
+    EMPTY_PANEL_NAVIGATION=0x1E - COMBAT_RUNTIME_NOTICE_OFFSET };
+static int16_t OrderPanelCondition(const BtechUnitControlState *control)
+{
+    if (control) return control->conditionScoreOrExitCode;
+    return (int16_t)MwReadNativeWord(runtimePrefix.copyrightBytes,EMPTY_PANEL_CONDITION);
+}
+
 /*17FB:0666. Original global keys, confirm/commit and navigation share this
  * procedure. Q/Space still fall through after viewport setup; saved scan is
  * not reread after pause. No invented editor/update loop or DI argument. */
@@ -154,28 +166,26 @@ void BtechEditSelectedUnitOrders(void)
         break;
     default:break;
     }
-    BtechUnitControlState *control;
+    if (selectedLanceOrderPanel>=ORDER_WINGMATE_PANELS) /* Port failsafe; not an original DOS exit. */ MW_PORT_FAILSAFE("Rejected condition: selectedLanceOrderPanel>=ORDER_WINGMATE_PANELS");
+    BtechUnitControlState *control=lanceOrderControls[selectedLanceOrderPanel];
     if (scan!=COMBAT_KEY_ENTER && !combatInputButton1State && !combatInputButton0State)
     {
         if (orderPanelMode==ORDER_PANEL_SUMMARY || (int16_t)orderPanelMode>=ORDER_PANEL_DAMAGE) goto navigation;
-        if (selectedLanceOrderPanel>=ORDER_WINGMATE_PANELS || !lanceOrderControls[selectedLanceOrderPanel]) /* Port failsafe; not an original DOS exit. */ MW_PORT_FAILSAFE("Rejected condition: selectedLanceOrderPanel>=ORDER_WINGMATE_PANELS || !lanceOrderControls[selectedLanceOrderPanel]");
-        if (lanceOrderControls[selectedLanceOrderPanel]->conditionScoreOrExitCode>=COMBAT_CONDITION_SCORE_MINIMUM) goto navigation;
+        if (OrderPanelCondition(control)>=COMBAT_CONDITION_SCORE_MINIMUM) goto navigation;
     }
     if (orderPanelMode==ORDER_PANEL_SUMMARY)
     {
         switch (orderActionSelection)
         {
         case ORDER_ACTION_COMMAND:
-            if (selectedLanceOrderPanel>=ORDER_WINGMATE_PANELS || !lanceOrderControls[selectedLanceOrderPanel]) /* Port failsafe; not an original DOS exit. */ MW_PORT_FAILSAFE("Rejected condition: selectedLanceOrderPanel>=ORDER_WINGMATE_PANELS || !lanceOrderControls[selectedLanceOrderPanel]");
-            control=lanceOrderControls[selectedLanceOrderPanel];
-            if (control->conditionScoreOrExitCode<=COMBAT_CONDITION_SCORE_MINIMUM) goto navigation;
-            orderPanelMode=ORDER_PANEL_COMMAND;pendingOrderCommand=control->commandCode;
-            selectedOrderPanelRow=control->commandCode+orderSelectionFirstRows[1];
+            if (OrderPanelCondition(control)<=COMBAT_CONDITION_SCORE_MINIMUM) goto navigation;
+            orderPanelMode=ORDER_PANEL_COMMAND;
+            pendingOrderCommand=control?control->commandCode:runtimePrefix.ambientFallbackWords[0];
+            selectedOrderPanelRow=pendingOrderCommand+orderSelectionFirstRows[1];
             break;
         case ORDER_ACTION_REFERENCE:
-            if (selectedLanceOrderPanel>=ORDER_WINGMATE_PANELS || !lanceOrderControls[selectedLanceOrderPanel]) /* Port failsafe; not an original DOS exit. */ MW_PORT_FAILSAFE("Rejected condition: selectedLanceOrderPanel>=ORDER_WINGMATE_PANELS || !lanceOrderControls[selectedLanceOrderPanel]");
-            control=lanceOrderControls[selectedLanceOrderPanel];
-            if (control->conditionScoreOrExitCode<=COMBAT_CONDITION_SCORE_MINIMUM) goto navigation;
+            if (OrderPanelCondition(control)<=COMBAT_CONDITION_SCORE_MINIMUM) goto navigation;
+            if (!control) /* Port failsafe; not an original DOS exit. */ MW_PORT_FAILSAFE("Missing reference panel control.");
             if (control->commandCode==COMBAT_ORDER_ACT_ON_OWN)
             {
                 switch (sideObjectiveRules[0])
@@ -201,15 +211,26 @@ void BtechEditSelectedUnitOrders(void)
     {
         if (orderPanelMode==ORDER_PANEL_COMMAND)
         {
-            if (selectedLanceOrderPanel>=ORDER_WINGMATE_PANELS || !lanceOrderControls[selectedLanceOrderPanel]) /* Port failsafe; not an original DOS exit. */ MW_PORT_FAILSAFE("Rejected condition: selectedLanceOrderPanel>=ORDER_WINGMATE_PANELS || !lanceOrderControls[selectedLanceOrderPanel]");
-            control=lanceOrderControls[selectedLanceOrderPanel];
-            if (pendingOrderCommand!=COMBAT_ORDER_ACT_ON_OWN && control->commandCode==COMBAT_ORDER_ACT_ON_OWN)
+            if (!control)
             {
-                control->trackedUnitOrSpecialSlot=-1;
-                control->orderDestinationPosition[1]=0;control->orderDestinationPosition[0]=0;
-                control->orderDestinationPosition[2]=-1;
+                /* Navigation below cannot move an empty panel off command
+                 * zero. The second Enter still writes both words (0899,08A5)
+                 * into the prefix observed by the DOS exit checksum. */
+                if (pendingOrderCommand!=COMBAT_ORDER_ACT_ON_OWN) /* Port failsafe; not an original DOS exit. */ MW_PORT_FAILSAFE("Missing panel for a directed order.");
+                runtimePrefix.ambientFallbackWords[0]=pendingOrderCommand;
+                runtimePrefix.copyrightBytes[EMPTY_PANEL_NAVIGATION]=0xFF;
+                runtimePrefix.copyrightBytes[EMPTY_PANEL_NAVIGATION+1]=0xFF;
             }
-            control->commandCode=pendingOrderCommand;control->navigationReferenceSlot=-1;
+            else
+            {
+                if (pendingOrderCommand!=COMBAT_ORDER_ACT_ON_OWN && control->commandCode==COMBAT_ORDER_ACT_ON_OWN)
+                {
+                    control->trackedUnitOrSpecialSlot=-1;
+                    control->orderDestinationPosition[1]=0;control->orderDestinationPosition[0]=0;
+                    control->orderDestinationPosition[2]=-1;
+                }
+                control->commandCode=pendingOrderCommand;control->navigationReferenceSlot=-1;
+            }
             orderPanelMode=BtechClassifyOrderSelection(pendingOrderCommand);
             if (orderPanelMode!=ORDER_PANEL_SUMMARY)
             {
@@ -255,8 +276,7 @@ navigation:
         }
         else if (orderPanelMode==ORDER_PANEL_TARGET)
         {
-            if (selectedLanceOrderPanel>=ORDER_WINGMATE_PANELS || !lanceOrderControls[selectedLanceOrderPanel]) /* Port failsafe; not an original DOS exit. */ MW_PORT_FAILSAFE("Rejected condition: selectedLanceOrderPanel>=ORDER_WINGMATE_PANELS || !lanceOrderControls[selectedLanceOrderPanel]");
-            control=lanceOrderControls[selectedLanceOrderPanel];
+            if (!control) /* Port failsafe; not an original DOS exit. */ MW_PORT_FAILSAFE("Missing target panel control.");
             int16_t step=orderNavigationPanelDeltas[direction]+orderNavigationRowDeltas[direction];
             int16_t candidate=control->trackedUnitOrSpecialSlot,target=-1;
             if (candidate==-1) candidate=control->targetUnitSlot>=0?control->targetUnitSlot:COMBAT_LANCE_SLOTS;
@@ -287,8 +307,7 @@ navigation:
                 else repeatShift=ORDER_DESTINATION_REPEAT_SHIFT;
             }
             else orderDestinationRepeatCountdown=ORDER_DESTINATION_REPEAT_TICKS;
-            if (selectedLanceOrderPanel>=ORDER_WINGMATE_PANELS || !lanceOrderControls[selectedLanceOrderPanel] || orderMapScaleIndex>=ORDER_MAP_SCALE_COUNT) /* Port failsafe; not an original DOS exit. */ MW_PORT_FAILSAFE("Rejected condition: selectedLanceOrderPanel>=ORDER_WINGMATE_PANELS || !lanceOrderControls[selectedLanceOrderPanel] || orderMapScaleIndex>=ORDER_MAP_SCALE_COUNT");
-            control=lanceOrderControls[selectedLanceOrderPanel];
+            if (!control || orderMapScaleIndex>=ORDER_MAP_SCALE_COUNT) /* Port failsafe; not an original DOS exit. */ MW_PORT_FAILSAFE("Rejected condition: !control || orderMapScaleIndex>=ORDER_MAP_SCALE_COUNT");
             uint8_t shift=orderMapScaleShifts[orderMapScaleIndex]+repeatShift-ORDER_MAP_PROJECTION_BASE_SHIFT;
             int16_t deltaX=shift<16?(int16_t)((uint32_t)(uint16_t)orderNavigationPanelDeltas[direction]<<shift):0;
             int16_t deltaY=shift<16?(int16_t)((uint32_t)(uint16_t)orderNavigationRowDeltas[direction]<<shift):0;

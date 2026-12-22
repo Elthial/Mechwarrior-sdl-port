@@ -4,17 +4,18 @@
 #include "mechwarrior/combat_sound.h"
 
 enum { COMBAT_DOS_HANDLES=0x14,COMBAT_STANDARD_HANDLES=5,COMBAT_RUNTIME_MESSAGES=8,
-    COMBAT_RUNTIME_CHECKSUM_BYTES=0x42,COMBAT_RUNTIME_CHECKSUM_XOR=0x55,
+    COMBAT_RUNTIME_NOTICE_OFFSET=0x08,COMBAT_RUNTIME_CHECKSUM_BYTES=0x42,COMBAT_RUNTIME_CHECKSUM_XOR=0x55,
     COMBAT_RUNTIME_ERROR_EXIT=0xFF,COMBAT_STDERR_HANDLE=2,COMBAT_RUNTIME_DEVICE_EXIT=2,
     COMBAT_RUNTIME_MESSAGE_NEWLINE=0xFC,COMBAT_RUNTIME_MESSAGE_PREFIX=0xFF,
     COMBAT_RUNTIME_MESSAGE_NULL_ASSIGNMENT=1,COMBAT_EXIT_DELAY_UNITS=0x3C,COMBAT_SHUTDOWN_SOUND_EVENTS=0x0F };
 typedef uint16_t (*BtechRuntimeCallback)(void);
 typedef struct BtechRuntimeMessage {uint16_t code;char text[0x40];} BtechRuntimeMessage;
-/* The native checksum observes these exact66 bytes. The initial four WORDs
- * are also ambient audio fallback data, not a second zero/null owner. */
+/* 304E:0000..0041. Sound fallback and a zero order control share the
+ * first WORD. Radar and the order editor also alias the writable notice.
+ * F26C checks these same 66 bytes at exit. */
 typedef struct BtechRuntimePrefix {
     uint16_t ambientFallbackWords[4];
-    uint8_t copyrightBytes[COMBAT_RUNTIME_CHECKSUM_BYTES-8];
+    uint8_t copyrightBytes[COMBAT_RUNTIME_CHECKSUM_BYTES-COMBAT_RUNTIME_NOTICE_OFFSET];
 } BtechRuntimePrefix;
 extern BtechRuntimePrefix runtimePrefix;
 /* Missing ITM node0 dereferences these SAME authored prefix WORDs. */
