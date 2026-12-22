@@ -295,9 +295,9 @@ bool BtechHostLoadInitialData(const char *executablePath)
     BtechInitializeFreshPoseOwners();
     BtechInitializeFreshRenderOwners();
     BtechInitializeFreshPolygonOwners();
+    BtechInitializeFreshOrderOwners();
+    BtechInitializeFreshCockpitOwners();
     loaded=BtechImportSoundInitialData(data,0x10000)
-        && BtechImportToneInitialData(data,0x10000,image+BTECH_TONE_IMAGE_OFFSET,BTECH_IMAGE_BYTES-BTECH_TONE_IMAGE_OFFSET)
-        && BtechImportOrderInitialData(data,0x10000)
-        && BtechImportCockpitInitialData(data,0x10000);
+        && BtechImportToneInitialData(data,0x10000,image+BTECH_TONE_IMAGE_OFFSET,BTECH_IMAGE_BYTES-BTECH_TONE_IMAGE_OFFSET);
     free(data);free(image);return loaded;
 }

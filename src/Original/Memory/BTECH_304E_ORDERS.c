@@ -1,5 +1,5 @@
 #include "mechwarrior/combat_orders.h"
-#include "mechwarrior/native_address.h"
+#include "mechwarrior/combat_installation.h"
 #include <string.h>
 
 BtechResourceAllocation orderPanelCaptureBuffer;
@@ -10,7 +10,6 @@ uint32_t orderMapPositionMask;
 BtechUnitControlState *lanceOrderControls[ORDER_WINGMATE_PANELS];
 int16_t orderSelectionFirstRows[ORDER_SELECTION_CLASSES],orderSelectionLastRows[ORDER_SELECTION_CLASSES];
 int16_t orderNavigationPanelDeltas[ORDER_NAVIGATION_CODES],orderNavigationRowDeltas[ORDER_NAVIGATION_CODES];
-static char orderPanelText[ORDER_PANEL_TEXT_END-ORDER_PANEL_TEXT_START];
 const char *orderLabels[ORDER_LABELS],*tacticalOrderLabels[ORDER_TACTICAL_LABELS];
 const char *orderDamageLabels[ORDER_DAMAGE_LABELS],*orderEquipmentWeaponLabels[COMBAT_WEAPON_KINDS];
 const char *orderWeaponHeading,*orderOfText,*orderColon,*orderSelectionHeading;
@@ -26,79 +25,85 @@ uint8_t orderMapMarkerMasks[ORDER_MAP_MARKER_STYLES][ORDER_MAP_MARKER_WIDTH][ORD
 BtechPosition3D combatWorldBoundaryCorners[2];
 int16_t unitOrderMapScreenX[COMBAT_MECH_SLOTS],unitOrderMapScreenY[COMBAT_MECH_SLOTS];
 
-/* Actual fresh image/BSS boundary.0040 itself does not blanket-clear state. */
-bool BtechImportOrderInitialData(const uint8_t *data,size_t bytes)
+/* 010C..030D. The command panel has its own padded abbreviations.
+ * The cockpit uses a different width and spelling for the same weapons. */
+static void InitializeOrderLabels(void)
 {
-    if (!data || bytes<0x4F5A || MwReadNativeWord(data,0x4F2E) || MwReadNativeWord(data,0x4F30)) return false;
-    memcpy(orderPanelText,data+ORDER_PANEL_TEXT_START,sizeof(orderPanelText));
-    /* Authored string directories are decoded once at executable IO. Runtime
-     * panels use the references below, never native-address accessors. */
-    for (uint16_t directory=0;directory<4;++directory)
-    {
-        const uint16_t bases[]={0x02B6,0x02DA,0x02EC,0x02FA};
-        const uint16_t counts[]={ORDER_LABELS,ORDER_TACTICAL_LABELS,ORDER_DAMAGE_LABELS,COMBAT_WEAPON_KINDS};
-        const char **destinations[]={orderLabels,tacticalOrderLabels,orderDamageLabels,orderEquipmentWeaponLabels};
-        for (uint16_t entry=0;entry<counts[directory];++entry)
-        {
-            uint16_t offset=MwReadNativeWord(data,bases[directory]+entry*2);
-            if (offset<ORDER_PANEL_TEXT_START || offset>=ORDER_PANEL_TEXT_END || !memchr(data+offset,0,ORDER_PANEL_TEXT_END-offset)) return false;
-            destinations[directory][entry]=orderPanelText+offset-ORDER_PANEL_TEXT_START;
-        }
-    }
-    orderWeaponHeading=orderPanelText+0x026C-ORDER_PANEL_TEXT_START;
-    orderOfText=orderPanelText+0x027A-ORDER_PANEL_TEXT_START;
-    orderColon=orderPanelText+0x027D-ORDER_PANEL_TEXT_START;
-    orderSelectionHeading=orderPanelText+0x027F-ORDER_PANEL_TEXT_START;
-    orderLocationText=orderPanelText+0x028D-ORDER_PANEL_TEXT_START;
-    orderBaseText=orderPanelText+0x029A-ORDER_PANEL_TEXT_START;
-    orderDamageText=orderPanelText+0x02A7-ORDER_PANEL_TEXT_START;
-    orderWeaponsText=orderPanelText+0x02AE -ORDER_PANEL_TEXT_START;
-    for (uint16_t code=0;code<ORDER_DISPLAY_CODES;++code) orderDisplayIndices[code]=MwReadNativeWord(data,0x02C4+code*2);
-    for (uint16_t scheme=0;scheme<2;++scheme)
-        for (uint16_t condition=0;condition<4;++condition)
-        {
-            orderEngineConditionColours[scheme][condition]=MwReadNativeWord(data,0x030E +scheme*8+condition*2);
-            orderSystemConditionColours[scheme][condition]=MwReadNativeWord(data,0x031E +scheme*8+condition*2);
-        }
-    for (uint16_t kind=0;kind<COMBAT_WEAPON_KINDS;++kind)
-    {mountedWeaponCountsByKind[kind]=MwReadNativeWord(data,0x4F32+kind*2);operationalWeaponCountsByKind[kind]=MwReadNativeWord(data,0x4F46+kind*2);}
+    static const char *const commands[ORDER_LABELS]={
+        "ACT ON OWN   ","AMBUSH       ","DEFEND       ","ATTACK ENEMY ",
+        "MOVE (ATTACK)","MOVE (AVOID) ","RETREATED    "
+    };
+    static const char *const tactics[ORDER_TACTICAL_LABELS]={
+        "UNENGAGED    ","AVOIDING     ","CHARGING     ","TRACKING     ","FLEEING      ",
+        "WANDERING    ","CHARGING BASE","DEFENDING    ","RETREATING   "
+    };
+    static const char *const damage[ORDER_DAMAGE_LABELS]={
+        "DAMAGE STATUS","  EXTERNAL","  INTERNAL","   ENGINE","    GYRO","   SENSORS","  L SUPPORT"
+    };
+    static const char *const weapons[COMBAT_WEAPON_KINDS]={
+        "SLAS","MLAS","LLAS","  MG"," PPC"," AC5","LRM5","SRM2","SRM4","SRM6"
+    };
+    static const uint16_t display[ORDER_DISPLAY_CODES]={0,1,2,3,4,5,3,5,3,3,2};
+    for (unsigned i=0;i<ORDER_LABELS;++i) orderLabels[i]=commands[i];
+    for (unsigned i=0;i<ORDER_TACTICAL_LABELS;++i) tacticalOrderLabels[i]=tactics[i];
+    for (unsigned i=0;i<ORDER_DAMAGE_LABELS;++i) orderDamageLabels[i]=damage[i];
+    for (unsigned i=0;i<COMBAT_WEAPON_KINDS;++i) orderEquipmentWeaponLabels[i]=weapons[i];
+    memcpy(orderDisplayIndices,display,sizeof(display));
+    orderWeaponHeading="WEAPON STATUS";
+    orderOfText="OF";
+    orderColon=":";
+    orderSelectionHeading="SELECT ORDER:";
+    orderLocationText="LOCATION    ";
+    orderBaseText="BASE        ";
+    orderDamageText="DAMAGE";
+    orderWeaponsText="WEAPONS";
+}
+
+void BtechInitializeFreshOrderOwners(void)
+{
+    /* 0088..00C5. Direction masks index the signed steps directly. */
+    static const uint8_t shifts[ORDER_MAP_SCALE_COUNT]={14,15,16};
+    static const uint16_t panelX[ORDER_WINGMATE_PANELS]={16,121,228};
+    static const int16_t first[ORDER_SELECTION_CLASSES]={3,1},last[ORDER_SELECTION_CLASSES]={6,6};
+    static const int16_t panels[ORDER_NAVIGATION_CODES]={0,0,0,0,-1,-1,-1,0,1,1,1};
+    static const int16_t rows[ORDER_NAVIGATION_CODES]={0,-1,1,0,0,-1,1,0,0,-1,1};
+    memcpy(orderMapScaleShifts,shifts,sizeof(shifts));
+    memcpy(lanceOrderPanelTextX,panelX,sizeof(panelX));
+    memcpy(orderSelectionFirstRows,first,sizeof(first));
+    memcpy(orderSelectionLastRows,last,sizeof(last));
+    memcpy(orderNavigationPanelDeltas,panels,sizeof(panels));
+    memcpy(orderNavigationRowDeltas,rows,sizeof(rows));
+
+    /* 00E8. The first subscript within each marker is X. */
+    static const uint8_t markers[ORDER_MAP_MARKER_STYLES][ORDER_MAP_MARKER_WIDTH][ORDER_MAP_MARKER_WIDTH]={
+        {{1,1,1},{1,1,1},{1,1,1}},
+        {{1,1,1},{0,1,0},{1,1,1}},
+        {{1,0,1},{1,1,1},{1,0,1}},
+        {{0,1,0},{1,1,1},{0,1,0}}
+    };
+    memcpy(orderMapMarkerMasks,markers,sizeof(markers));
+    InitializeOrderLabels();
+
+    /* 030E,031E,0336. Map corners use signed world coordinates stored as DWORDs. */
+    static const uint16_t engine[2][4]={{2,14,4,8},{15,11,4,0}};
+    static const uint16_t systems[2][4]={{2,4,8,0},{15,4,0,0}};
+    memcpy(orderEngineConditionColours,engine,sizeof(engine));
+    memcpy(orderSystemConditionColours,systems,sizeof(systems));
+    combatWorldBoundaryCorners[0]=(BtechPosition3D){(uint32_t)-44160,24000,0};
+    combatWorldBoundaryCorners[1]=(BtechPosition3D){44160,(uint32_t)-24000,0};
+
+    /* 4EEC..4F59. Only a fresh child gets the CRT clear. The panel
+     * setup at 17FB:0040 leaves some of this state live on re-entry. */
     orderPanelCaptureBuffer=(BtechResourceAllocation){0};
-    for (uint16_t selection=0;selection<ORDER_SELECTION_CLASSES;++selection)
-    {
-        orderSelectionFirstRows[selection]=(int16_t)MwReadNativeWord(data,0x0092+selection*2);
-        orderSelectionLastRows[selection]=(int16_t)MwReadNativeWord(data,0x0096+selection*2);
-    }
-    for (uint16_t direction=0;direction<ORDER_NAVIGATION_CODES;++direction)
-    {
-        orderNavigationPanelDeltas[direction]=(int16_t)MwReadNativeWord(data,0x009A+direction*2);
-        orderNavigationRowDeltas[direction]=(int16_t)MwReadNativeWord(data,0x00B0+direction*2);
-    }
-    for (uint16_t scale=0;scale<ORDER_MAP_SCALE_COUNT;++scale) orderMapScaleShifts[scale]=data[0x0088+scale];
-    for (uint16_t style=0;style<ORDER_MAP_MARKER_STYLES;++style)
-        for (uint16_t x=0;x<ORDER_MAP_MARKER_WIDTH;++x)
-            for (uint16_t y=0;y<ORDER_MAP_MARKER_WIDTH;++y) orderMapMarkerMasks[style][x][y]=data[0x00E8+style*9+x*3+y];
-    for (uint16_t corner=0;corner<2;++corner)
-    {
-        uint32_t *position[]={&combatWorldBoundaryCorners[corner].positionA,&combatWorldBoundaryCorners[corner].positionB,&combatWorldBoundaryCorners[corner].positionC};
-        for (uint16_t axis=0;axis<3;++axis) *position[axis]=MwReadNativeWord(data,0x0336+corner*12+axis*4)|((uint32_t)MwReadNativeWord(data,0x0338+corner*12+axis*4)<<16);
-    }
-    for (uint16_t slot=0;slot<COMBAT_MECH_SLOTS;++slot)
-    {unitOrderMapScreenX[slot]=(int16_t)MwReadNativeWord(data,0x4F08+slot*2);unitOrderMapScreenY[slot]=(int16_t)MwReadNativeWord(data,0x4F18+slot*2);}
-    for (uint16_t panel=0;panel<3;++panel) lanceOrderPanelTextX[panel]=MwReadNativeWord(data,0x008C+panel*2);
-    orderScreenFullRedrawPending=data[0x4EEC];
-    previousOrderHighlightPanel=MwReadNativeWord(data,0x4EEE);
-    previousOrderHighlightRow=MwReadNativeWord(data,0x4EF4);
-    orderMapPositionMask=MwReadNativeWord(data,0x4EF0)|((uint32_t)MwReadNativeWord(data,0x4EF2)<<16);
-    for (uint16_t panel=0;panel<ORDER_WINGMATE_PANELS;++panel)
-    {
-        if (MwReadNativeWord(data,0x4EFC+panel*2)) return false; /* Fresh EXEC has no live near control references. */
-        lanceOrderControls[panel]=NULL;
-    }
-    orderMapScaleIndex=MwReadNativeWord(data,0x4EF6);
-    selectedLanceOrderPanel=MwReadNativeWord(data,0x4EF8);selectedOrderPanelRow=MwReadNativeWord(data,0x4EFA);
-    orderPanelMode=MwReadNativeWord(data,0x4F02);orderActionSelection=MwReadNativeWord(data,0x4F04);
-    pendingOrderCommand=MwReadNativeWord(data,0x4F06);
-    orderDestinationRepeatCountdown=MwReadNativeWord(data,0x4F28);
-    previousOrderMapScaleIndex=MwReadNativeWord(data,0x4F2A);previousOrderNavigationKey=MwReadNativeWord(data,0x4F2C);
-    return true;
+    for (unsigned panel=0;panel<ORDER_WINGMATE_PANELS;++panel) lanceOrderControls[panel]=NULL;
+    memset(mountedWeaponCountsByKind,0,sizeof(mountedWeaponCountsByKind));
+    memset(operationalWeaponCountsByKind,0,sizeof(operationalWeaponCountsByKind));
+    memset(unitOrderMapScreenX,0,sizeof(unitOrderMapScreenX));
+    memset(unitOrderMapScreenY,0,sizeof(unitOrderMapScreenY));
+    orderScreenFullRedrawPending=0;
+    previousOrderHighlightPanel=previousOrderHighlightRow=0;
+    orderMapPositionMask=0;
+    orderMapScaleIndex=selectedLanceOrderPanel=selectedOrderPanelRow=0;
+    orderPanelMode=orderActionSelection=pendingOrderCommand=0;
+    orderDestinationRepeatCountdown=previousOrderMapScaleIndex=previousOrderNavigationKey=0;
 }

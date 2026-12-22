@@ -32,3 +32,5 @@ void BtechHostDiscardDecodedSurfaceBank(struct BtechSurfaceBank *bank);
 void BtechHostRetainDetachedShapeRegistry(void);
 extern void (*btechHostReleaseChildDosAllocations)(void);
 #endif
+void BtechInitializeFreshOrderOwners(void);
+void BtechInitializeFreshCockpitOwners(void);

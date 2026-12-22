@@ -1,5 +1,6 @@
 #include "mechwarrior/combat_cockpit.h"
-#include "mechwarrior/native_address.h"
+#include "mechwarrior/combat_import.h"
+#include "mechwarrior/combat_installation.h"
 #include <string.h>
 
 uint16_t mechCockpitLayoutIndices[COMBAT_MECH_TEMPLATES];
@@ -9,7 +10,6 @@ const char *combatMissionTitles[COMBAT_BRIEFING_MISSIONS];
 char mechTemplateNames[COMBAT_MECH_TEMPLATES][13],pilotDefinitionNames[COMBAT_PILOT_NAMES][11];
 const char *mechTemplateNameDirectory[COMBAT_MECH_TEMPLATES],*pilotDefinitionNameDirectory[COMBAT_PILOT_NAMES];
 const char *inspectionDamageBitmapFilenames[COMBAT_MECH_TEMPLATES];
-static char inspectionBitmapNames[64];
 char bodyLocationLabels[COMBAT_BODY_LOCATIONS][3],inspectionConditionLabels[6][11];
 char inspectionLegendText[2][25],actuatorLabels[COMBAT_ACTUATORS][14];
 char inspectionSubsystemLabels[5][14],heatSinksOfText[3],jumpJetsText[14];
@@ -43,178 +43,255 @@ uint16_t radarMarkerBackground[COMBAT_RADAR_MARKERS][COMBAT_RADAR_CACHE_PAGES];
 uint16_t radarCachePage,radarMapOriginX,radarMapOriginY;
 const BtechScreenRectangle *radarRectangle;
 const char *radarRangeLabels[COMBAT_RADAR_RANGE_LABELS];
-static char radarRangeText[28];
 const char *weaponLabels[COMBAT_WEAPON_KINDS],*weaponRangeClassLabels[4],*energyAmmoPlaceholder;
-static char weaponLabelText[60],weaponRangeAndAmmoText[12];
-static char cockpitScreenNames[0x20],missionTitleText[0x39B];
 _Static_assert(sizeof(BtechCockpitLayout)==0x6A,"Native cockpit layout stride");
 
-/* Actual executable IO. Authored directories become references to their single
- * string owners; runtime game code never looks them up by DOS address. */
-bool BtechImportCockpitInitialData(const uint8_t *data,size_t bytes)
+/* 09F0,0DD2. Combat has its own briefing text. Keep the two empty
+ * entries at 0CB0 and 0CB1 so mission numbers after them stay aligned. */
+static void InitializeBriefing(void)
 {
-    if (!data || bytes<0x7755) return false;
-    inspectionMechTemplate=NULL;inspectionMechState=NULL; /* Fresh native BSS only. */
-    memcpy(inspectionBitmapNames,data+0x034E,sizeof(inspectionBitmapNames));
-    for (uint16_t chassis=0;chassis<COMBAT_MECH_TEMPLATES;++chassis)
-    {
-        uint16_t offset=MwReadNativeWord(data,0x04A8+chassis*2);
-        if (offset<0x034E || offset>=0x038E || !memchr(data+offset,0,0x038E -offset)) return false;
-        inspectionDamageBitmapFilenames[chassis]=inspectionBitmapNames+offset-0x034E;
-        inspectionDiagramOrigins[chassis]=(BtechHudGaugeAnchor){(int16_t)MwReadNativeWord(data,0x1878+chassis*4),(int16_t)MwReadNativeWord(data,0x187A+chassis*4)};
-        for (uint16_t armor=0;armor<COMBAT_ARMOR_LOCATIONS;++armor)
+    static const char *const titles[COMBAT_BRIEFING_MISSIONS]={
+        "GARRISON DUTY","GENERAL SECURITY DUTY",
+        "DEFENSE OF A WATER FACTORY","DEFENSE OF A WEAPONS FACTORY",
+        "DEFENSE OF A FUEL DUMP","DEFENSE OF FIELD COM UNIT",
+        "DEFENSE OF A SUPPLY DEPOT","DEFENSE OF PORT FACILITIES",
+        "SUPPRESSION OF REBELLION","TEMPORARY RELIEF OF FORCES",
+        "RESCUE OF A KIDNAP VICTIM","RESCUE OF HOSTAGES",
+        "RETRIEVAL OF STOLEN PROPERTY","RETRIEVAL OF CAPTURED MECHS",
+        "AN EXTENDED OFFENSIVE CAMPAIGN","AN EXTENDED DEFENSIVE CAMPAIGN",
+        "A PLANETARY ASSAULT","AN EXTENDED SIEGE CAMPAIGN",
+        "RELIEF OF ENGAGED FORCES","A RECONNAISSANCE RAID",
+        "A DIVERSIONARY RAID","CONTAINMENT OF SECURITY FORCES",
+        "DESTRUCTION OF A WATER FACTORY","DISABLING OF A WEAPONS FACTORY",
+        "DESTRUCTION OF A FUEL DUMP","DESTRUCTION OF AN AMMO DUMP",
+        "DISABLING OF A FIELD COM CENTER","","",
+        "ELIMINATION OF GARRISON FORCES","DESTROYING STOLEN PROTOTYPES",
+        "DESTRUCTION OF MECH FACILITIES","ELIMINATION OF SECURITY FORCES",
+        "DESTRUCTION OF LANDING FACILITIES","CAPTURE OF AMMO AND MECH PARTS",
+        "PARTICIPATING IN HOSTAGE RAID"
+    };
+    for (unsigned i=0;i<COMBAT_BRIEFING_MISSIONS;++i) combatMissionTitles[i]=titles[i];
+
+    /* 2045,20AD. The briefing indexes the fixed-width rows directly.
+     * The panel directories at 229C and 22AC point into these same rows. */
+    static const char chassis[COMBAT_MECH_TEMPLATES][13]={
+        "LOCUST      ","JENNER      ","PHOENIX HAWK","SHADOW HAWK ",
+        "RIFLEMAN    ","WARHAMMER   ","MARAUDER    ","BATTLEMASTER"
+    };
+    static const char pilots[COMBAT_PILOT_NAMES][11]={
+        "G. BRAVER ","ELLI GUJAR","KAREN BLAK","TARIS REN ","TJ        ",
+        "D. SAJAK  ","PAM NORTH ","TARA ELLIS","A. MORRIS ","ILSA MARN ",
+        "ARA       ","S. MILLER ","ROSE ARTZ ","JJ KITTER ","EMMA MEYER",
+        "ERIN FALLS","A. CHU LAI","ZERA TITH ","CHANEY TI ","BOB TRUE  ",
+        "TED HEGEL ","TIM SEERS ","Z. RODGERS","T.D. BENTE","T. RICH   ",
+        "JOHN ZOE  ","KELLY T.  ","KINJI TSI ","BILLY CHOW","ALEX VEER ",
+        "PETE RYAN ","B. HENDRIK","A. COOPER ","TRICKY NIK","KILLER    ",
+        "R. TORSAK ","G. LOFALL ","DARC HORSE","JIM EAGLE ","TANK SMITH",
+        "KEVIN CALL","J. HOLMAAS","NASTY BILL"
+    };
+    memcpy(mechTemplateNames,chassis,sizeof(chassis));
+    memcpy(pilotDefinitionNames,pilots,sizeof(pilots));
+    for (unsigned i=0;i<COMBAT_MECH_TEMPLATES;++i) mechTemplateNameDirectory[i]=mechTemplateNames[i];
+    for (unsigned i=0;i<COMBAT_PILOT_NAMES;++i) pilotDefinitionNameDirectory[i]=pilotDefinitionNames[i];
+}
+
+/* 034E..059E. Preserve spaces that overwrite the previous panel. */
+static void InitializeInspectionLabels(void)
+{
+    static const char *const pictures[COMBAT_MECH_TEMPLATES]={
+        "loc.bmp","jen.bmp","pho.bmp","sha.bmp","rif.bmp","war.bmp","mar.bmp","bat.bmp"
+    };
+    static const char locations[COMBAT_BODY_LOCATIONS][3]={"LA","RA","LL","RL","CT","LT","RT","HD"};
+    static const char conditions[6][11]={
+        "FUNCTIONAL","LHT DAMAGE","MED DAMAGE","HVY DAMAGE","DAMAGED   ","DESTROYED "
+    };
+    static const char legend[2][25]={"Q - RETURN TO COCKPIT   ","C - GO TO COMMAND SCREEN"};
+    static const char actuators[COMBAT_ACTUATORS][14]={
+        " LA ACTUATOR:"," RA ACTUATOR:"," LL ACTUATOR:"," RL ACTUATOR:"
+    };
+    static const char systems[5][14]={
+        "      ENGINE:","       GYROS:","     SENSORS:","LIFE SUPPORT:","  HEAT SINKS:"
+    };
+    static const uint16_t twoHit[3]={0,4,5},engine[4]={0,1,3,5},actuator[5]={0,1,2,3,5};
+    for (unsigned i=0;i<COMBAT_MECH_TEMPLATES;++i) inspectionDamageBitmapFilenames[i]=pictures[i];
+    memcpy(bodyLocationLabels,locations,sizeof(locations));
+    memcpy(inspectionConditionLabels,conditions,sizeof(conditions));
+    memcpy(inspectionLegendText,legend,sizeof(legend));
+    memcpy(actuatorLabels,actuators,sizeof(actuators));
+    memcpy(inspectionSubsystemLabels,systems,sizeof(systems));
+    memcpy(twoHitSystemConditionLabelIndices,twoHit,sizeof(twoHit));
+    memcpy(engineConditionLabelIndices,engine,sizeof(engine));
+    memcpy(actuatorConditionLabelIndices,actuator,sizeof(actuator));
+    memcpy(heatSinksOfText,"of",sizeof(heatSinksOfText));
+    memcpy(jumpJetsText,"   JUMP JETS:",sizeof(jumpJetsText));
+    memcpy(jumpJetsOfText,"of",sizeof(jumpJetsOfText));
+    memcpy(inspectionWeaponHeading,"WPN    LOC  CONDITION",sizeof(inspectionWeaponHeading));
+    memcpy(inspectionBlankWeaponRow,"              ",sizeof(inspectionBlankWeaponRow));
+}
+
+/* 1878 and 1AD8. Inspection and target diagrams have independent
+ * anchors and rectangles. Keep all nine armour slots, including the
+ * unused rectangle between the centre and side torso regions. */
+static void InitializeDamageDiagrams(void)
+{
+    static const BtechHudGaugeAnchor origins[COMBAT_MECH_TEMPLATES]={
+        {12,5},{164,5},{12,5},{12,5},{164,5},{164,5},{164,5},{12,5}
+    };
+    static const BtechScreenRectangle inspection[COMBAT_MECH_TEMPLATES][COMBAT_ARMOR_LOCATIONS]={
+        [COMBAT_TEMPLATE_LOCUST]={
+            {126,17,14,22},{30,17,14,22},{94,80,30,109},{46,62,29,127},
+            {67,23,34,57},{0,0,0,0},{103,25,19,37},{42,24,24,37},{71,44,28,12}},
+        [COMBAT_TEMPLATE_JENNER]={
+            {287,35,16,32},{180,36,15,24},{264,67,22,116},{197,65,24,118},
+            {215,21,50,42},{0,0,0,0},{267,34,16,32},{199,34,14,32},{217,44,42,28}},
+        [COMBAT_TEMPLATE_PHOENIX_HAWK]={
+            {126,45,18,75},{33,44,19,76},{104,95,18,97},{55,96,21,96},
+            {75,14,27,112},{0,0,0,0},{103,13,22,82},{52,13,22,83},{79,25,21,19}},
+        [COMBAT_TEMPLATE_SHADOW_HAWK]={
+            {123,36,21,85},{29,36,20,85},{92,108,29,82},{51,104,30,86},
+            {68,25,36,86},{0,0,0,0},{105,26,17,79},{50,26,19,79},{71,11,31,30}},
+        [COMBAT_TEMPLATE_RIFLEMAN]={
+            {279,26,26,119},{174,26,25,122},{249,93,36,99},{195,92,35,99},
+            {228,22,23,100},{0,0,0,0},{251,20,27,70},{200,20,28,72},{228,51,25,11}},
+        [COMBAT_TEMPLATE_WARHAMMER]={
+            {276,40,17,61},{186,38,17,62},{248,102,36,86},{196,101,34,86},
+            {220,28,37,72},{0,0,0,0},{258,37,15,59},{204,36,16,61},{225,28,27,27}},
+        [COMBAT_TEMPLATE_MARAUDER]={
+            {257,71,43,66},{180,71,38,66},{247,87,32,104},{201,89,31,102},
+            {219,33,38,56},{0,0,0,0},{253,38,19,35},{205,38,17,35},{226,51,25,22}},
+        [COMBAT_TEMPLATE_BATTLEMASTER]={
+            {118,30,30,93},{23,29,30,93},{91,102,31,84},{44,102,31,84},
+            {65,34,37,63},{0,0,0,0},{102,34,15,63},{48,35,17,67},{70,10,27,33}}
+    };
+    static const BtechHudGaugeAnchor anchors[COMBAT_MECH_TEMPLATES]={
+        {67,34},{73,40},{68,32},{70,32},{69,30},{68,25},{69,32},{18,34}
+    };
+    static const BtechScreenRectangle target[COMBAT_MECH_TEMPLATES][COMBAT_ARMOR_LOCATIONS]={
+        [COMBAT_TEMPLATE_LOCUST]={
+            {105,37,3,6},{83,37,3,6},{98,48,7,33},{86,48,7,33},
+            {91,37,9,15},{0,0,0,0},{101,38,3,9},{87,38,3,9},{93,41,5,2}},
+        [COMBAT_TEMPLATE_JENNER]={
+            {112,46,7,8},{83,46,7,8},{104,58,6,28},{92,58,6,28},
+            {96,44,10,17},{0,0,0,0},{106,44,5,13},{91,44,5,13},{96,50,10,4}},
+        [COMBAT_TEMPLATE_PHOENIX_HAWK]={
+            {105,43,9,17},{79,43,9,18},{98,55,8,24},{87,55,8,24},
+            {93,38,7,20},{0,0,0,0},{100,36,5,19},{88,36,5,19},{94,38,5,6}},
+        [COMBAT_TEMPLATE_SHADOW_HAWK]={
+            {108,39,6,18},{83,39,6,29},{98,54,10,25},{89,54,9,25},
+            {94,38,9,20},{0,0,0,0},{101,36,7,23},{90,38,7,20},{96,35,5,6}},
+        [COMBAT_TEMPLATE_RIFLEMAN]={
+            {105,38,8,28},{80,38,8,28},{98,50,11,27},{84,50,11,27},
+            {93,33,7,23},{0,0,0,0},{100,36,5,15},{88,36,5,15},{94,38,5,6}},
+        [COMBAT_TEMPLATE_WARHAMMER]={
+            {106,35,4,16},{82,35,4,16},{96,51,12,21},{84,51,12,21},
+            {91,37,11,15},{0,0,0,0},{101,32,3,18},{86,32,5,18},{91,29,10,8}},
+        [COMBAT_TEMPLATE_MARAUDER]={
+            {105,47,8,16},{81,47,8,16},{99,52,8,27},{87,52,8,27},
+            {93,36,8,17},{0,0,0,0},{101,40,4,11},{89,40,4,11},{94,43,6,5}},
+        [COMBAT_TEMPLATE_BATTLEMASTER]={
+            {56,41,6,23},{31,41,6,34},{48,57,7,24},{38,57,7,24},
+            {43,46,7,14},{0,0,0,0},{50,37,5,19},{38,43,5,13},{44,38,5,8}}
+    };
+    memcpy(inspectionDiagramOrigins,origins,sizeof(origins));
+    memcpy(inspectionDiagramRegions,inspection,sizeof(inspection));
+    memcpy(targetDiagramAnchors,anchors,sizeof(anchors));
+    memcpy(targetDiagramRegions,target,sizeof(target));
+}
+
+/* 0814,1D38,1D48. Each 6Ah record includes both firing banks and
+ * all six placement slots, even after the stop index in the heavy layout. */
+static void InitializeCockpitLayouts(void)
+{
+    static const char *const screens[COMBAT_COCKPIT_LAYOUTS]={"light.scr","medium.scr","heavy.scr"};
+    static const uint16_t indices[COMBAT_MECH_TEMPLATES]={0,0,1,1,2,2,2,2};
+    static const BtechCockpitLayout layouts[COMBAT_COCKPIT_LAYOUTS]={
         {
-            uint16_t at=0x1898+chassis*0x48+armor*8;
-            inspectionDiagramRegions[chassis][armor]=(BtechScreenRectangle){(int16_t)MwReadNativeWord(data,at),(int16_t)MwReadNativeWord(data,at+2),
-                (int16_t)MwReadNativeWord(data,at+4),(int16_t)MwReadNativeWord(data,at+6)};
-        }
-    }
-    memcpy(bodyLocationLabels,data+0x038E,sizeof(bodyLocationLabels));
-    memcpy(inspectionConditionLabels,data+0x03A6,sizeof(inspectionConditionLabels));
-    memcpy(actuatorLabels,data+0x046C,sizeof(actuatorLabels));
-    memcpy(inspectionSubsystemLabels,data+0x0520,sizeof(inspectionSubsystemLabels));
-    memcpy(heatSinksOfText,data+0x0566,sizeof(heatSinksOfText));
-    memcpy(jumpJetsText,data+0x0569,sizeof(jumpJetsText));
-    memcpy(jumpJetsOfText,data+0x0577,sizeof(jumpJetsOfText));
-    memcpy(inspectionWeaponHeading,data+0x057A,sizeof(inspectionWeaponHeading));
-    memcpy(inspectionBlankWeaponRow,data+0x0590,sizeof(inspectionBlankWeaponRow));
-    for (uint16_t legend=0;legend<2;++legend)
-    {
-        uint16_t offset=MwReadNativeWord(data,0x04F4+legend*2);
-        if (offset>=bytes) return false;
-        const uint8_t *end=memchr(data+offset,0,bytes-offset);
-        if (!end || (size_t)(end-data-offset)>=sizeof(inspectionLegendText[legend])) return false;
-        memcpy(inspectionLegendText[legend],data+offset,(size_t)(end-data-offset)+1);
-    }
-    for (uint16_t index=0;index<3;++index) twoHitSystemConditionLabelIndices[index]=MwReadNativeWord(data,0x04D8+index*2);
-    for (uint16_t index=0;index<4;++index) engineConditionLabelIndices[index]=MwReadNativeWord(data,0x04DE +index*2);
-    for (uint16_t index=0;index<5;++index) actuatorConditionLabelIndices[index]=MwReadNativeWord(data,0x04E6+index*2);
-    memcpy(simulationText,data+0x0076,sizeof(simulationText));
-    memcpy(pausedText,data+0x0081,sizeof(pausedText));
-    memcpy(retreatQuestionText,data+0x082F,sizeof(retreatQuestionText));
-    memcpy(retreatChoiceText,data+0x083E,sizeof(retreatChoiceText));
-    savedLineColour=MwReadNativeWord(data,0x4F7E);savedFillColour=MwReadNativeWord(data,0x4F80);
-    savedCopySourcePage=MwReadNativeWord(data,0x4F82);savedDrawPage=MwReadNativeWord(data,0x4F84);
-    savedTextBackground=MwReadNativeWord(data,0x4F86);savedTextForeground=MwReadNativeWord(data,0x4F88);
-    savedPolygonFilled=MwReadNativeWord(data,0x4F8A);savedPolygonClip=MwReadNativeWord(data,0x4F8C);
-    rememberedSensorTargetSlot=MwReadNativeWord(data,0x4EDC);
-    radarPreviousTick=MwReadNativeWord(data,0x240E);
-    memcpy(weaponLabelText,data+0x2004,sizeof(weaponLabelText));
-    memcpy(weaponRangeAndAmmoText,data+0x2410,sizeof(weaponRangeAndAmmoText));
-    for (uint16_t weapon=0;weapon<COMBAT_WEAPON_KINDS;++weapon)
-    {
-        uint16_t offset=MwReadNativeWord(data,0x2286+weapon*2);
-        if (offset<0x2004 || offset>=0x2040 || !memchr(data+offset,0,0x2040-offset)) return false;
-        weaponLabels[weapon]=weaponLabelText+offset-0x2004;
-    }
-    for (uint16_t range=0;range<4;++range)
-    {
-        uint16_t offset=MwReadNativeWord(data,0x241C+range*2);
-        if (offset<0x2410 || offset>=0x241C || !memchr(data+offset,0,0x241C-offset)) return false;
-        weaponRangeClassLabels[range]=weaponRangeAndAmmoText+offset-0x2410;
-    }
-    uint16_t ammoOffset=MwReadNativeWord(data,0x2424);
-    if (ammoOffset<0x2410 || ammoOffset>=0x241C || !memchr(data+ammoOffset,0,0x241C-ammoOffset)) return false;
-    energyAmmoPlaceholder=weaponRangeAndAmmoText+ammoOffset-0x2410;
-    memcpy(radarRangeText,data+0x23EA,sizeof(radarRangeText));
-    for (uint16_t range=0;range<COMBAT_RADAR_RANGE_LABELS;++range)
-    {
-        uint16_t offset=MwReadNativeWord(data,0x2406+range*2);
-        if (offset<0x23EA || offset>=0x2406 || !memchr(data+offset,0,0x2406-offset)) return false;
-        radarRangeLabels[range]=radarRangeText+offset-0x23EA;
-    }
-    memcpy(automaticWeaponsLabel,data+0x0059,sizeof(automaticWeaponsLabel));
-    memcpy(reactorShutdownText,data+0x005D,sizeof(reactorShutdownText));
-    if (automaticWeaponsLabel[3] || reactorShutdownText[24]) return false;
-    memcpy(subsystemLampLabels,data+0x23BE,sizeof(subsystemLampLabels));
-    for (uint16_t label=0;label<4;++label) if (subsystemLampLabels[label][1]) return false;
-    for (uint16_t word=0;word<14;++word) subsystemLampColourTables.words[word]=MwReadNativeWord(data,0x23CE +word*2);
-    for (uint16_t scheme=0;scheme<COMBAT_HUD_COLOUR_SCHEMES;++scheme)
-    {
-        BtechHudColourScheme *colours=&hudColourSchemes[scheme];uint16_t base=0x1F3C+scheme*0x64;
-#define HUD_COLOUR(field,offset) colours->field=MwReadNativeWord(data,base+(offset))
-        HUD_COLOUR(inspectionBackground,0x00);HUD_COLOUR(inspectionSubsystemText,0x02);
-        HUD_COLOUR(inspectionEquipmentText,0x04);HUD_COLOUR(inspectionEquipmentHeading,0x06);
-        HUD_COLOUR(inspectionFooter,0x08);HUD_COLOUR(inspectionMechName,0x0A);
-        HUD_COLOUR(orderHighlight,0x0C);HUD_COLOUR(orderReferenceHighlight,0x0E);
-        for (uint16_t i=0;i<5;++i) HUD_COLOUR(orderConditionColours[i],0x10+i*2);
-        HUD_COLOUR(radarPlayer,0x1A);HUD_COLOUR(radarFriendly,0x1C);HUD_COLOUR(radarOpposing,0x1E);
-        HUD_COLOUR(radarSpecialTarget,0x20);HUD_COLOUR(radarBackground,0x22);
-        for (uint16_t i=0;i<4;++i) HUD_COLOUR(radarTerrainBands[i],0x24+i*2);
-        HUD_COLOUR(weaponReady,0x2C);HUD_COLOUR(weaponUnavailable,0x2E);HUD_COLOUR(weaponReloading,0x30);
-        HUD_COLOUR(ammoText,0x32);HUD_COLOUR(selectedMount,0x34);HUD_COLOUR(unselectedMount,0x36);
-        HUD_COLOUR(forwardTicks,0x38);HUD_COLOUR(reverseTicks,0x3A);HUD_COLOUR(movementZeroReference,0x3C);
-        HUD_COLOUR(selectedMovementTick,0x3E);HUD_COLOUR(jumpRising,0x40);HUD_COLOUR(jumpFalling,0x42);
-        HUD_COLOUR(jumpCharged,0x44);HUD_COLOUR(jumpBelowThreshold,0x46);HUD_COLOUR(jumpReference,0x48);
-        HUD_COLOUR(heatRising,0x4A);HUD_COLOUR(heatFalling,0x4C);
-        for (uint16_t i=0;i<5;++i) HUD_COLOUR(rangeBuckets[i],0x4E + i*2);
-        for (uint16_t i=0;i<2;++i) HUD_COLOUR(unidentifiedField17[i],0x58+i*2);
-        HUD_COLOUR(undamaged,0x5C);HUD_COLOUR(aboveHalfCondition,0x5E);HUD_COLOUR(damaged,0x60);HUD_COLOUR(destroyed,0x62);
-#undef HUD_COLOUR
-    }
-    memcpy(cockpitScreenNames,data+0x07F4,sizeof(cockpitScreenNames));
-    memcpy(missionTitleText,data+0x09F0,sizeof(missionTitleText));
-    memcpy(mechTemplateNames,data+0x2045,sizeof(mechTemplateNames));
-    memcpy(pilotDefinitionNames,data+0x20AD,sizeof(pilotDefinitionNames));
-    for (uint16_t name=0;name<COMBAT_MECH_TEMPLATES;++name)
-        if (mechTemplateNames[name][12]) return false;
-    for (uint16_t name=0;name<COMBAT_PILOT_NAMES;++name)
-        if (pilotDefinitionNames[name][10]) return false;
-    for (uint16_t name=0;name<COMBAT_MECH_TEMPLATES;++name)
-    {
-        uint16_t offset=MwReadNativeWord(data,0x229C+name*2);
-        if (offset<0x2045 || offset>=0x20AD || !memchr(data+offset,0,0x20AD-offset)) return false;
-        mechTemplateNameDirectory[name]=(const char *)mechTemplateNames+offset-0x2045;
-    }
-    for (uint16_t name=0;name<COMBAT_PILOT_NAMES;++name)
-    {
-        uint16_t offset=MwReadNativeWord(data,0x22AC+name*2);
-        if (offset<0x20AD || offset>=0x2286 || !memchr(data+offset,0,0x2286-offset)) return false;
-        pilotDefinitionNameDirectory[name]=(const char *)pilotDefinitionNames+offset-0x20AD;
-    }
-    for (uint16_t mission=0;mission<COMBAT_BRIEFING_MISSIONS;++mission)
-    {
-        uint16_t offset=MwReadNativeWord(data,0x0DD2+mission*2);
-        if (offset<0x09F0 || offset>=0x0D8B || !memchr(data+offset,0,0x0D8B-offset)) return false;
-        combatMissionTitles[mission]=missionTitleText+offset-0x09F0;
-    }
-    for (uint16_t chassis=0;chassis<COMBAT_MECH_TEMPLATES;++chassis)
-    {
-        mechCockpitLayoutIndices[chassis]=MwReadNativeWord(data,0x1D38+chassis*2);
-        targetDiagramAnchors[chassis]=(BtechHudGaugeAnchor){(int16_t)MwReadNativeWord(data,0x1AD8+chassis*4),(int16_t)MwReadNativeWord(data,0x1ADA+chassis*4)};
-        for (uint16_t armor=0;armor<COMBAT_ARMOR_LOCATIONS;++armor)
+            {11,11,296,91},{120,117,72,67},{240,122,53,49},
+            29,125,{198,183},{246,177},{299,171},
+            {{36,92},{36,88},{33,84}},{{242,92},{241,88},{246,84}},
+            {40,0,168,0},22,
+            {{0,11,11},{2,11,73},{1,293,11},{3,277,73},{11,109,100},{4,122,11}}
+        },
         {
-            uint16_t offset=0x1AF8+chassis*0x48+armor*8;
-            targetDiagramRegions[chassis][armor]=(BtechScreenRectangle){(int16_t)MwReadNativeWord(data,offset),(int16_t)MwReadNativeWord(data,offset+2),
-                (int16_t)MwReadNativeWord(data,offset+4),(int16_t)MwReadNativeWord(data,offset+6)};
-        }
-    }
-    for (uint16_t index=0;index<COMBAT_COCKPIT_LAYOUTS;++index)
-    {
-        uint16_t offset=MwReadNativeWord(data,0x0814+index*2);
-        if (offset<0x07F4 || offset>=0x0814 || !memchr(data+offset,0,0x0814-offset)) return false;
-        cockpitScreenFilenames[index]=cockpitScreenNames+offset-0x07F4;
-        offset=0x1D48+index*0x6A;
-        BtechCockpitLayout *layout=&cockpitLayouts[index];
-        layout->viewport=(BtechScreenRectangle){(int16_t)MwReadNativeWord(data,offset),(int16_t)MwReadNativeWord(data,offset+2),(int16_t)MwReadNativeWord(data,offset+4),(int16_t)MwReadNativeWord(data,offset+6)};
-        layout->radarPanel=(BtechScreenRectangle){(int16_t)MwReadNativeWord(data,offset+8),(int16_t)MwReadNativeWord(data,offset+0x0A),(int16_t)MwReadNativeWord(data,offset+0x0C),(int16_t)MwReadNativeWord(data,offset+0x0E)};
-        layout->targetPanel=(BtechScreenRectangle){(int16_t)MwReadNativeWord(data,offset+0x10),(int16_t)MwReadNativeWord(data,offset+0x12),(int16_t)MwReadNativeWord(data,offset+0x14),(int16_t)MwReadNativeWord(data,offset+0x16)};
-        layout->weaponListX=(int16_t)MwReadNativeWord(data,offset+0x18);layout->weaponListY=(int16_t)MwReadNativeWord(data,offset+0x1A);
-        layout->heatGauge=(BtechHudGaugeAnchor){(int16_t)MwReadNativeWord(data,offset+0x1C),(int16_t)MwReadNativeWord(data,offset+0x1E)};
-        layout->movementGauge=(BtechHudGaugeAnchor){(int16_t)MwReadNativeWord(data,offset+0x20),(int16_t)MwReadNativeWord(data,offset+0x22)};
-        layout->jumpChargeGauge=(BtechHudGaugeAnchor){(int16_t)MwReadNativeWord(data,offset+0x24),(int16_t)MwReadNativeWord(data,offset+0x26)};
-        for (uint16_t anchor=0;anchor<3;++anchor)
+            {9,0,300,102},{120,117,72,67},{240,122,53,49},
+            29,125,{198,183},{246,177},{299,171},
+            {{15,92},{15,88},{12,84}},{{263,92},{262,88},{267,84}},
+            {40,0,111,0},4,
+            {{5,9,0},{6,9,89},{7,296,0},{8,296,89},{11,109,100},{12,0,0}}
+        },
         {
-            layout->firingIndicatorBank0[anchor]=(BtechHudGaugeAnchor){(int16_t)MwReadNativeWord(data,offset+0x28+anchor*4),(int16_t)MwReadNativeWord(data,offset+0x2A+anchor*4)};
-            layout->firingIndicatorBank1[anchor]=(BtechHudGaugeAnchor){(int16_t)MwReadNativeWord(data,offset+0x34+anchor*4),(int16_t)MwReadNativeWord(data,offset+0x36+anchor*4)};
+            {0,0,320,102},{120,117,72,67},{23,131,53,49},
+            243,112,{198,183},{29,186},{82,135},
+            {{0,92},{0,88},{0,84}},{{279,92},{278,88},{280,84}},
+            {8,1,194,0},4,
+            {{9,0,0},{10,293,0},{11,109,100},{12,0,0},{0,0,0},{0,0,0}}
         }
-        memcpy(layout->unidentifiedField15,data+offset+0x40,sizeof(layout->unidentifiedField15));
-        layout->headingStripY=(int16_t)MwReadNativeWord(data,offset+0x44);
-        for (uint16_t placement=0;placement<COMBAT_COCKPIT_PLACEMENTS;++placement)
-            layout->bitmapPlacements[placement]=(BtechCockpitBitmapPlacement){MwReadNativeWord(data,offset+0x46+placement*6),(int16_t)MwReadNativeWord(data,offset+0x48+placement*6),(int16_t)MwReadNativeWord(data,offset+0x4A+placement*6)};
-    }
-    cachedJumpChargeGaugeLevel=MwReadNativeWord(data,0x5338);
-    cachedHeatGaugeLevel=MwReadNativeWord(data,0x533A);unidentifiedField25=MwReadNativeWord(data,0x533C);
-    cockpitFullRedrawPending=data[0x7754];
-    return true;
+    };
+    for (unsigned i=0;i<COMBAT_COCKPIT_LAYOUTS;++i) cockpitScreenFilenames[i]=screens[i];
+    memcpy(mechCockpitLayoutIndices,indices,sizeof(indices));
+    memcpy(cockpitLayouts,layouts,sizeof(layouts));
+}
+
+static void InitializeHud(void)
+{
+    /* 1F3C,1FA0. Each scheme is shared by inspection, orders, radar,
+     * weapons, gauges and the target damage display, in that order. */
+    static const BtechHudColourScheme schemes[COMBAT_HUD_COLOUR_SCHEMES]={
+        {
+            10,14,14,9,15,4, 14,12,{8,4,14,2,2},
+            0,15,12,11,2,{10,14,12,4},
+            15,0,4,10,10,9, 2,4,14,8, 9,7,2,4,4, 4,7,
+            {1,9,14,4,0},{14,12},7,14,4,0
+        },
+        {
+            10,14,14,10,14,12, 15,12,{0,4,11,15,15},
+            0,0,2,3,11,{0,3,2,3},
+            15,0,4,11,4,9, 11,4,15,0, 11,0,11,12,4, 4,15,
+            {11,11,15,4,0},{11,11},15,11,4,0
+        }
+    };
+    memcpy(hudColourSchemes,schemes,sizeof(schemes));
+
+    /* 2004,23BE..2425. 240E starts one tick before zero. The first
+     * range class is an empty string and the ammo placeholder is not. */
+    static const char *const weapons[COMBAT_WEAPON_KINDS]={
+        "S LAS","M LAS","L LAS","MG   ","PPC  ","AC/5 ","LRM5 ","SRM2 ","SRM4 ","SRM6 "
+    };
+    static const char lamps[4][2]={"S","G","E","L"};
+    static const char *const ranges[COMBAT_RADAR_RANGE_LABELS]={" 500 M","1000 M","2000 M","4000 M"};
+    static const char *const classes[4]={"","S","M","L"};
+    for (unsigned i=0;i<COMBAT_WEAPON_KINDS;++i) weaponLabels[i]=weapons[i];
+    memcpy(subsystemLampLabels,lamps,sizeof(lamps));
+    subsystemLampColourTables=(BtechSubsystemLampColours){
+        .tables={{{10,12,0},{11,4,0}},{{10,14,12,0},{11,15,4,0}}}
+    };
+    for (unsigned i=0;i<COMBAT_RADAR_RANGE_LABELS;++i) radarRangeLabels[i]=ranges[i];
+    radarPreviousTick=UINT16_MAX;
+    for (unsigned i=0;i<4;++i) weaponRangeClassLabels[i]=classes[i];
+    energyAmmoPlaceholder="   ";
+}
+
+void BtechInitializeFreshCockpitOwners(void)
+{
+    InitializeBriefing();
+    InitializeInspectionLabels();
+    InitializeDamageDiagrams();
+    InitializeCockpitLayouts();
+    InitializeHud();
+    memcpy(automaticWeaponsLabel,"AWS",sizeof(automaticWeaponsLabel));
+    memcpy(reactorShutdownText,"FUSION REACTOR SHUT DOWN",sizeof(reactorShutdownText));
+    memcpy(simulationText,"SIMULATION",sizeof(simulationText));
+    memcpy(pausedText,"PAUSED",sizeof(pausedText));
+    memcpy(retreatQuestionText,"DO YOU WANT TO",sizeof(retreatQuestionText));
+    memcpy(retreatChoiceText,"RETREAT (Y/N)",sizeof(retreatChoiceText));
+
+    /* Fresh BSS. Startup already owns the decimal field/target slot
+     * overlap and both pages of the radar marker cache. */
+    inspectionMechTemplate=NULL;
+    inspectionMechState=NULL;
+    savedLineColour=savedFillColour=savedCopySourcePage=savedDrawPage=0;
+    savedTextBackground=savedTextForeground=savedPolygonFilled=savedPolygonClip=0;
+    rememberedSensorTargetSlot=0;
+    cachedJumpChargeGaugeLevel=cachedHeatGaugeLevel=unidentifiedField25=0;
+    cockpitFullRedrawPending=0;
 }
