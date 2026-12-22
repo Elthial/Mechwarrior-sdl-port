@@ -4,6 +4,7 @@
 #include "mechwarrior/campaign_ui.h"
 #include "mechwarrior/original_data.h"
 #include "mechwarrior/dos_files.h"
+#include "mechwarrior/ega_campaign.h"
 #include "mechwarrior/launcher.h"
 #include "mechwarrior/campaign_startup.h"
 #include "mechwarrior/combat_startup.h"
@@ -91,9 +92,8 @@ static bool LoadOverlay(const char *filename,uint16_t selector)
 {
     (void)selector;
     if (strcmp(filename,"MW_EGA.EXE")) MwSdlFail("Only the native EGA overlay is converted");
-    char path[4096];
-    if (!MwHostDosPath(path, sizeof(path), installationDirectory, filename, true)) return true;
-    return !MwHostLoadEgaInitialData(path);
+    EgaInitializeOverlay();
+    return false;
 }
 static uint16_t ResetMouse(void) {return UINT16_MAX;} /* SDL supplies the INT33-equivalent boundary. */
 static void DosString(const char *text)

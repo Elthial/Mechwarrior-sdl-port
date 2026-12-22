@@ -1,7 +1,6 @@
 #include "mechwarrior/port_diagnostics.h"
 #include "mechwarrior/dos_files.h"
 #include "mechwarrior/original_data.h"
-#include "mechwarrior/ega_campaign.h"
 #include "mechwarrior/campaign_events.h"
 #include <errno.h>
 #include <limits.h>
@@ -279,32 +278,6 @@ bool MwHostLoadCampaignInitialData(const char *executablePath)
      * linked segments; the importer retains none of this temporary storage. */
     if (bytesRead<0xA150 || ferror(file)) goto finished;
     loaded=MwImportCampaignInitialData(data,CAMPAIGN_DATA_BYTES);
-finished:
-    free(data);
-    if (fclose(file)!=0) loaded=false;
-    return loaded;
-}
-
-bool MwHostLoadEgaInitialData(const char *executablePath)
-{
-    uint8_t header[0x001C];
-    FILE *file=fopen(executablePath,"rb");
-    if (!file) return false;
-    uint8_t *data=NULL;
-    bool loaded=false;
-    if (fread(header,1,sizeof(header),file)!=sizeof(header)
-        || header[0]!='M' || header[1]!='Z') goto finished;
-    uint16_t headerParagraphs=(uint16_t)(header[8]|((uint16_t)header[9]<<8));
-    if ((uint32_t)headerParagraphs*0x10<sizeof(header)
-        || fseek(file,(long)headerParagraphs*0x10,SEEK_SET)!=0) goto finished;
-    data=calloc(EGA_DATA_BYTE_COUNT,1);
-    if (!data) goto finished;
-    if (fread(data,1,EGA_DATA_BYTE_COUNT,file)<0x13DF || ferror(file)) goto finished;
-    /* Representation decoding only: the named overlay objects and unavoidable
-     * unchecked/font-code aliases all see the same original initial bytes. */
-    for (uint32_t at=0;at<EGA_DATA_BYTE_COUNT;++at)
-        EgaWriteOverlayByte((uint16_t)at,data[at]);
-    loaded=true;
 finished:
     free(data);
     if (fclose(file)!=0) loaded=false;
