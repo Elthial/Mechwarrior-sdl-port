@@ -258,7 +258,7 @@ bool MwHostLoadCampaignInitialData(const char *executablePath)
 {
     enum { MZ_HEADER_BYTES=0x001C, MZ_PARAGRAPH_BYTES=0x0010,
         ORIGINAL_LOAD_SEGMENT=0x0800, CAMPAIGN_DATA_SEGMENT=0x1090,
-        CAMPAIGN_DATA_BYTES=0x10000 };
+        CAMPAIGN_DATA_BYTES=0x10000, FIRST_REMAINING_BYTE=0x0F77, CAMPAIGN_DATA_END=0xA150 };
     uint8_t header[MZ_HEADER_BYTES];
     FILE *file=fopen(executablePath,"rb");
     if (!file) return false;
@@ -269,14 +269,14 @@ bool MwHostLoadCampaignInitialData(const char *executablePath)
     uint16_t headerParagraphs=(uint16_t)(header[8]|((uint16_t)header[9]<<8));
     if ((uint32_t)headerParagraphs*MZ_PARAGRAPH_BYTES<sizeof(header)) goto finished;
     long dataPosition=(long)headerParagraphs*MZ_PARAGRAPH_BYTES
-        +(CAMPAIGN_DATA_SEGMENT-ORIGINAL_LOAD_SEGMENT)*MZ_PARAGRAPH_BYTES;
+        +(CAMPAIGN_DATA_SEGMENT-ORIGINAL_LOAD_SEGMENT)*MZ_PARAGRAPH_BYTES+FIRST_REMAINING_BYTE;
     if (fseek(file,dataPosition,SEEK_SET)!=0) goto finished;
     data=calloc(CAMPAIGN_DATA_BYTES,1);
     if (!data) goto finished;
-    size_t bytesRead=fread(data,1,CAMPAIGN_DATA_BYTES,file);
-    /* Named initial data ends at A150. Later image bytes belong to other
-     * linked segments; the importer retains none of this temporary storage. */
-    if (bytesRead<0xA150 || ferror(file)) goto finished;
+    /* The remaining near offsets are relative to 1090:0000. Leave room for
+     * those offsets without reading startup state or the next segment. */
+    size_t remaining=CAMPAIGN_DATA_END-FIRST_REMAINING_BYTE;
+    if (fread(data+FIRST_REMAINING_BYTE,1,remaining,file)!=remaining || ferror(file)) goto finished;
     loaded=MwImportCampaignInitialData(data,CAMPAIGN_DATA_BYTES);
 finished:
     free(data);

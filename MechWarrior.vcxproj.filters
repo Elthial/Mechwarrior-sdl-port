@@ -203,6 +203,7 @@
     <ClCompile Include="src\Original\Memory\MW_MAIN_1090_EVENTS.c"><Filter>Original\Memory</Filter></ClCompile>
     <ClCompile Include="src\Original\Memory\MW_MAIN_1090_OPTIONS.c"><Filter>Original\Memory</Filter></ClCompile>
     <ClCompile Include="src\Original\Memory\MW_MAIN_1090.c"><Filter>Original\Memory</Filter></ClCompile>
+    <ClCompile Include="src\Original\Memory\MW_MAIN_1090_STARTUP.c"><Filter>Original\Memory</Filter></ClCompile>
     <ClCompile Include="src\Original\Memory\MW_MAIN_1AA5.c"><Filter>Original\Memory</Filter></ClCompile>
     <ClCompile Include="src\Original\Memory\MW_MAIN_28BE.c"><Filter>Original\Memory</Filter></ClCompile>
     <ClCompile Include="src\Original\Runtime\BTECH_0810_DIVISION.c"><Filter>Original\Runtime</Filter></ClCompile>

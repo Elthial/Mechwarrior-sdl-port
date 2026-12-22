@@ -30,6 +30,7 @@ add_library(mechwarrior_original STATIC
     src/Original/Campaign/MW_MAIN_081B_EVENT_UI.c
     src/Original/Campaign/MW_MAIN_081B_DISK.c
     src/Original/Memory/MW_MAIN_1090.c
+    src/Original/Memory/MW_MAIN_1090_STARTUP.c
     src/Original/Memory/MW_MAIN_1090_OPTIONS.c
     src/Original/Memory/MW_0806_STATE.c
     src/Original/Launcher/MW_0806.c

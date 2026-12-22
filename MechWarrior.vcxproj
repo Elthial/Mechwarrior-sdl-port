@@ -223,6 +223,7 @@ MECHWARRIOR_TIMING_CONFIG=$(ProjectDir)MechWarrior.ini</LocalDebuggerEnvironment
     <ClCompile Include="src\Original\Memory\MW_MAIN_1090_EVENTS.c" />
     <ClCompile Include="src\Original\Memory\MW_MAIN_1090_OPTIONS.c" />
     <ClCompile Include="src\Original\Memory\MW_MAIN_1090.c" />
+    <ClCompile Include="src\Original\Memory\MW_MAIN_1090_STARTUP.c" />
     <ClCompile Include="src\Original\Memory\MW_MAIN_1AA5.c" />
     <ClCompile Include="src\Original\Memory\MW_MAIN_28BE.c" />
     <ClCompile Include="src\Original\Runtime\BTECH_0810_DIVISION.c" />

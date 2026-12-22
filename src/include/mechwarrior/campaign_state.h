@@ -24,4 +24,5 @@ extern uint16_t acceptedContractAdvancePercent,remainingContractPaymentThousands
 extern uint8_t audioOptionLabelIndex,campaignTerrainDetailLevel;
 extern uint16_t acceptedContractTargetHouseIndex,playerSkillProgress;
 extern uint8_t defaultHouseMissionTypeLimits[0x28],campaignDefaultCommanderNameBytes[0x0A];
+void MwResetCampaignCompany(void);
 #endif
