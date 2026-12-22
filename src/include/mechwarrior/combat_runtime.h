@@ -34,7 +34,6 @@ extern BtechRuntimeMessage runtimeMessages[COMBAT_RUNTIME_MESSAGES];
 extern int16_t (*btechHostCloseHandle)(uint16_t handle);
 extern void (*btechHostWriteHandle)(uint16_t handle,const char *text,uint16_t bytes);
 extern void (*btechHostTerminateChild)(uint8_t exitCode);
-bool BtechImportRuntimeInitialData(const uint8_t *data,size_t bytes);
 void BtechProbeResidentLauncher(void);
 int16_t BtechRuntimeStreamClose(BtechRuntimeStream *stream);
 size_t BtechReadStreamElements(void *destination,size_t size,size_t count,FILE *file);

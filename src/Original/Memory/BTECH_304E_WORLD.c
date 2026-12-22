@@ -44,11 +44,6 @@ BtechPooledWorldObject *playerPoseObject,*orderMapCameraObject,*specialTargetObj
 BtechPooledWorldObject *objectiveVisibilityObject;
 BtechCameraContext *orderMapCameraContext,*playerPoseCameraContext;
 uint16_t specialTargetDamageRemaining;
-uint8_t runtimeDelayActive,joystickPairInstalled[2],joystickAxisCentres[4];
-uint16_t runtimeDelayRemaining,joystickTimingLoopCount,joystickAxisReciprocals[4];
-const char *combatInputReplayFilename;
-uint16_t combatInputReplayMode;
-BtechCharacterClassStorage characterClassStorage;
 BtechResourceBank *shapeResourceBanks,initialShapeResourceBank;
 BtechSurfaceBank surfaceResourceBank;
 BtechEffectSequenceState effectSequences[COMBAT_EFFECT_SLOTS];
@@ -107,16 +102,6 @@ bool BtechImportWorldInitialData(const uint8_t *data,size_t bytes,const uint8_t 
     borrowedArchiveWorkspace=NULL;
     memcpy(boundaryMaskByCode,data+0x0EB6,sizeof(boundaryMaskByCode));
     for (uint16_t side=0;side<2;++side) opposingSideFirstUnitSlots[side]=MwReadNativeWord(data,0x2434+side*2);
-    for (uint16_t turn=0;turn<AVOIDANCE_TURNS;++turn) avoidanceHeadingOffsets[turn]=MwReadNativeWord(data,0x2438+turn*2);
-    for (uint16_t probe=0;probe<AVOIDANCE_PROBES;++probe)
-    {
-        avoidanceProbeSignsX[probe]=(int16_t)MwReadNativeWord(data,0x243E +probe*2);
-        avoidanceProbeSignsY[probe]=(int16_t)MwReadNativeWord(data,0x2446+probe*2);
-        uint16_t x=MwReadNativeWord(data,0x244E +probe*2),y=MwReadNativeWord(data,0x2456+probe*2);
-        if ((x!=0x542A && x!=0x542C) || (y!=0x542A && y!=0x542C)) return false;
-        avoidanceProbeComponentsX[probe]=x==0x542A?&avoidanceStepX:&avoidanceStepY;
-        avoidanceProbeComponentsY[probe]=y==0x542A?&avoidanceStepX:&avoidanceStepY;
-    }
     for (uint16_t kind=0;kind<COMBAT_WEAPON_KINDS;++kind) missileClusterRowByWeapon[kind]=(int16_t)MwReadNativeWord(data,0x234A+kind*2);
     for (uint16_t row=0;row<COMBAT_MISSILE_CLUSTER_ROWS;++row)
         for (uint16_t roll=0;roll<COMBAT_MISSILE_CLUSTER_ROLLS;++roll) missileClusterRows[row][roll]=MwReadNativeWord(data,0x235E +row*0x18+roll*2);
@@ -182,7 +167,6 @@ bool BtechImportWorldInitialData(const uint8_t *data,size_t bytes,const uint8_t 
         memcpy(sceneChassisBankNames[chassis],data+offset,(size_t)(end-data-offset)+1);
     }
     memcpy(sceneChassisResourcePresent,data+0x06EC,sizeof(sceneChassisResourcePresent));
-    memcpy(characterClassStorage.bytes,data+0x4C69,sizeof(characterClassStorage.bytes));
     for (uint16_t index=0;index<0x200;++index) headingRatioAngles[index]=MwReadNativeWord(segment22B6,0x6073+index*2);
     for (uint16_t index=0;index<0x801;++index) orientationCosines[index]=MwReadNativeWord(segment22B6,0x486D+index*2);
     for (uint16_t index=0;index<0x402;++index) coefficientAngles[index]=MwReadNativeWord(segment22B6,0x586F+index*2);
@@ -202,6 +186,21 @@ bool BtechImportWorldInitialData(const uint8_t *data,size_t bytes,const uint8_t 
     return true;
 }
 
+static void InitializeAvoidanceProbes(void)
+{
+    /* 304E:2438..245D. 970C dereferences live step components. The
+     * 1990 build moves 542A/542C to 546E/5470 without changing the probes. */
+    static const uint16_t headings[AVOIDANCE_TURNS]={0,AVOIDANCE_CORRIDOR_ANGLE,(uint16_t)-AVOIDANCE_CORRIDOR_ANGLE};
+    static const int16_t signsX[AVOIDANCE_PROBES]={1,-1,1,-1},signsY[AVOIDANCE_PROBES]={1,1,-1,-1};
+    memcpy(avoidanceHeadingOffsets,headings,sizeof(headings));
+    memcpy(avoidanceProbeSignsX,signsX,sizeof(signsX));
+    memcpy(avoidanceProbeSignsY,signsY,sizeof(signsY));
+    avoidanceProbeComponentsX[0]=avoidanceProbeComponentsX[3]=&avoidanceStepX;
+    avoidanceProbeComponentsX[1]=avoidanceProbeComponentsX[2]=&avoidanceStepY;
+    avoidanceProbeComponentsY[0]=avoidanceProbeComponentsY[3]=&avoidanceStepY;
+    avoidanceProbeComponentsY[1]=avoidanceProbeComponentsY[2]=&avoidanceStepX;
+}
+
 /* EXEC/DFCE data projection only, not206D or a new game procedure. Clear
  * converted owners in the native4EDC..D5DF BSS interval; reload authored
  * scalars separately. Host bindings and campaign owners are untouched. */
@@ -210,6 +209,7 @@ void BtechInitializeFreshWorldOwners(const uint8_t *data)
     bodyReferenceWorldPosition=(BtechPosition3D){0};
     jumpGroundHeight=0;
     aiCandidateTargetSlot=aiCandidateDistance=0;
+    InitializeAvoidanceProbes();
     avoidanceStepX=avoidanceStepY=0;avoidancePosition=NULL;avoidanceOrientation=NULL;
     activeSideRule=NULL;
     memset(unitDistancesToSpecialTarget,0,sizeof(unitDistancesToSpecialTarget));
@@ -288,16 +288,8 @@ void BtechInitializeFreshWorldOwners(const uint8_t *data)
     for (uint16_t slot=0;slot<sizeof(sceneChassisResourcePresent)/sizeof(sceneChassisResourcePresent[0]);++slot) sceneChassisResourcePresent[slot]=data[0x06EC+slot*1];
     beforeObjectListCallbackOffset=MwReadNativeWord(data,0x2CE8);
     afterObjectListCallbackOffset=MwReadNativeWord(data,0x2CEA);
-    runtimeDelayActive=data[0x41E4];
-    for (uint16_t slot=0;slot<sizeof(joystickPairInstalled)/sizeof(joystickPairInstalled[0]);++slot) joystickPairInstalled[slot]=data[0x41CA+slot*1];
-    for (uint16_t slot=0;slot<sizeof(joystickAxisCentres)/sizeof(joystickAxisCentres[0]);++slot) joystickAxisCentres[slot]=data[0x41CC+slot*1];
-    runtimeDelayRemaining=MwReadNativeWord(data,0x41E5);
-    joystickTimingLoopCount=MwReadNativeWord(data,0x41DB);
-    for (uint16_t slot=0;slot<sizeof(joystickAxisReciprocals)/sizeof(joystickAxisReciprocals[0]);++slot) joystickAxisReciprocals[slot]=MwReadNativeWord(data,0x41D0+slot*2);
-    combatInputReplayMode=MwReadNativeWord(data,0x084C);
     lzwReverseReadOffset=MwReadNativeWord(data,0x4AAF);
     for (uint16_t slot=0;slot<sizeof(lzwPacketBytes)/sizeof(lzwPacketBytes[0]);++slot) lzwPacketBytes[slot]=data[0x4A9A+slot*1];
-    combatInputReplayFilename=NULL;
     chassisResourceBases=(BtechChassisResourceBases){0};
     surfaceResourceBank=(BtechSurfaceBank){0};
     initialShapeResourceBank=(BtechResourceBank){0};

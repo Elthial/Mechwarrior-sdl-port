@@ -157,29 +157,17 @@ void BtechHostDiscardChildData(void)
  * patches code in segments 0810/17FB: 0810 grows by 0x12 paragraphs and 17FB
  * shrinks by one, so every later segment (1ADE..304E, including DGROUP) sits
  * 0x11 paragraphs higher. DGROUP size, DGROUP far pointers and all tail
- * segments are otherwise unchanged, so that build is rebased into the reference
- * layout: the head is truncated, the tail is moved down by 0x110 bytes and
- * relocated segment words are remapped. Patched 0810/17FB code bytes are not
- * reference-equivalent; the port reads none of them as data. */
+ * segments follow the reference layout after moving the tail down by 0x110
+ * bytes and remapping relocated segments. The differing near pointers for
+ * avoidance probes and exit cleanup now have typed C initializers. */
 typedef struct BtechInstallationRevision
 {
     size_t packedBytes;uint32_t crc;size_t imageBytes;
     uint16_t headShrinkStart,headShift,tailStart,tailShift; /* paragraphs, image-relative */
-    const uint16_t (*dgroupFixups)[3];size_t dgroupFixupCount; /* {offset, this revision, reference} */
 } BtechInstallationRevision;
-/* 1990 build: 0x44 bytes of new BSS precede every reference BSS variable and
- * 0810 runtime code near its end moved by 0x126. Only initialized DGROUP words
- * that are real near pointers are listed, each with its verified 1990 value;
- * blind value matching would corrupt text and numeric tables. */
-static const uint16_t btech1990DgroupFixups[][3]={
-    {0x244E,0x546E,0x542A},{0x2450,0x5470,0x542C},{0x2452,0x5470,0x542C},{0x2454,0x546E,0x542A}, /* avoidance probes */
-    {0x2456,0x5470,0x542C},{0x2458,0x546E,0x542A},{0x245A,0x546E,0x542A},{0x245C,0x5470,0x542C},
-    {0x4DFA,0xFFA6,0xFE80}, /* runtime exit flush callback */
-};
 static const BtechInstallationRevision btechInstallationRevisions[]={
-    {BTECH_PACKED_BYTES,0x36A13E1Au,BTECH_IMAGE_BYTES,0,0,0,0,NULL,0},
-    {0x2A9C5,0x7E06BB28u,0x2D3D0,0x0FFD,0x12,0x12DF,0x11,
-        btech1990DgroupFixups,sizeof(btech1990DgroupFixups)/sizeof(btech1990DgroupFixups[0])},
+    {BTECH_PACKED_BYTES,0x36A13E1Au,BTECH_IMAGE_BYTES,0,0,0,0},
+    {0x2A9C5,0x7E06BB28u,0x2D3D0,0x0FFD,0x12,0x12DF,0x11},
 };
 static uint32_t InstallationCrc(const uint8_t *bytes,size_t count)
 {
@@ -270,13 +258,6 @@ bool BtechDecodeInstallationImage(const uint8_t *packed,size_t packedBytes,uint8
         if (imageBytes-shift!=BTECH_IMAGE_BYTES || tail>imageBytes) goto failed;
         memmove(decoded+tail-shift,decoded+tail,imageBytes-tail);
     }
-    for (size_t i=0;i<revision->dgroupFixupCount;++i)
-    {
-        uint8_t *dgroup=decoded+BTECH_DATA_IMAGE_OFFSET;
-        uint16_t at=revision->dgroupFixups[i][0];
-        if (at+2>BTECH_BSS_START || MwReadNativeWord(dgroup,at)!=revision->dgroupFixups[i][1]) goto failed;
-        dgroup[at]=(uint8_t)revision->dgroupFixups[i][2];dgroup[at+1]=(uint8_t)(revision->dgroupFixups[i][2]>>8);
-    }
     *image=decoded;return true;
 failed:
     free(decoded);return false;
@@ -304,20 +285,13 @@ bool BtechHostLoadInitialData(const char *executablePath)
     memcpy(data,image+BTECH_DATA_IMAGE_OFFSET,BTECH_BSS_START);
     memset(data+BTECH_BSS_START,0,BTECH_BSS_END-BTECH_BSS_START);
     BtechHostDiscardChildData();
-    BtechInitializeFreshMechOwners(data);BtechInitializeFreshWorldOwners(data);BtechInitializeFreshStartupOwners(data);
+    BtechInitializeFreshRuntimeOwners();
+    BtechInitializeFreshStartupOwners();
+    BtechInitializeFreshMechOwners(data);
+    BtechInitializeFreshWorldOwners(data);
     BtechInitializeFreshSceneOwners();
-    /* Reload writable CS owners as well as DS; handlers can patch their bytes. */
-    const uint8_t *platform=image+(0x1BF5-BTECH_IMAGE_LOAD_SELECTOR)*0x10;
-    const uint8_t *audio=image+(0x1ADF-BTECH_IMAGE_LOAD_SELECTOR)*0x10;
-    savedKeyboardVector=(uint32_t)MwReadNativeWord(platform,0x2BC0)|((uint32_t)MwReadNativeWord(platform,0x2BC2)<<16);
-    savedBiosTickVector=(uint32_t)MwReadNativeWord(platform,0x2BC4)|((uint32_t)MwReadNativeWord(platform,0x2BC6)<<16);
-    savedTimerVector=(uint32_t)MwReadNativeWord(platform,0x253C)|((uint32_t)MwReadNativeWord(platform,0x253E)<<16);
-    keyboardScanMask=platform[0x2D51];keyboardExtendedScanMask=platform[0x2D5E];
-    savedCriticalErrorVector=(uint32_t)MwReadNativeWord(image,0xCE9A)|((uint32_t)MwReadNativeWord(image,0xCE9C)<<16);
-    savedSampleIrqVector=(uint32_t)MwReadNativeWord(audio,0x0E7D)|((uint32_t)MwReadNativeWord(audio,0x0E7F)<<16);
     loaded=BtechImportCombatStageInitialData(data,0x10000)
         && BtechImportWorldInitialData(data,0x10000,image+BTECH_GEOMETRY_IMAGE_OFFSET,BTECH_IMAGE_BYTES-BTECH_GEOMETRY_IMAGE_OFFSET)
-        && BtechImportStartupInitialData(data,0x10000)
         && BtechImportSoundInitialData(data,0x10000)
         && BtechImportToneInitialData(data,0x10000,image+BTECH_TONE_IMAGE_OFFSET,BTECH_IMAGE_BYTES-BTECH_TONE_IMAGE_OFFSET)
         && BtechImportVideoInitialData(data,0x10000)

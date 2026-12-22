@@ -16,7 +16,8 @@ bool BtechHostLoadInitialData(const char *executablePath);
 /* Host EXEC/CRT data projections, NOT additional native game procedures. */
 void BtechInitializeFreshMechOwners(const uint8_t *data);
 void BtechInitializeFreshWorldOwners(const uint8_t *data);
-void BtechInitializeFreshStartupOwners(const uint8_t *data);
+void BtechInitializeFreshStartupOwners(void);
+void BtechInitializeFreshRuntimeOwners(void);
 void BtechHostDiscardChildData(void);
 struct BtechResourceBank;
 struct BtechSurfaceBank;

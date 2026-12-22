@@ -1,14 +1,20 @@
 #include "mechwarrior/combat_startup.h"
 #include "mechwarrior/combat_installation.h"
-#include "mechwarrior/native_address.h"
+#include "mechwarrior/combat_sound.h"
 #include "mechwarrior/combat_input.h"
 #include "mechwarrior/combat_damage.h"
 #include "mechwarrior/combat_cockpit.h"
+#include <string.h>
 
 uint16_t terminationFlag,combatInputScanCode,combatInputDirectionMask;
 uint8_t aiUpdatesSuppressed,unidentifiedField22;
 uint16_t combatInputButton1State,combatInputButton0State,combatInputReplayCancelLatched;
-uint8_t heldDirectionKeyMasks[2],heldDirectionMasks[0x10];
+uint8_t heldDirectionKeyMasks[2];
+BtechDirectionTable directionTable;
+uint8_t runtimeDelayActive,joystickPairInstalled[2],joystickAxisCentres[4];
+uint16_t runtimeDelayRemaining,joystickTimingLoopCount,joystickAxisReciprocals[4];
+const char *combatInputReplayFilename;
+uint16_t combatInputReplayMode;
 uint16_t fireCycleStartMount,requestedTorsoAngle,previousAimButtonState;
 uint16_t previousFireButtonState,fireCycleActive,requestedAimPitch,unidentifiedField24;
 
@@ -33,50 +39,106 @@ BtechSchedulerTiming schedulerTimings[COMBAT_SCHEDULER_SLOTS];
 uint8_t keyboardCapsLockRequested,keyboardBiosIntercept,keyboardScanTranslations[COMBAT_KEYBOARD_SCAN_CODES];
 uint16_t keyboardLastKey;
 uint8_t keyboardUnshiftedCharacters[COMBAT_KEYBOARD_SCAN_CODES],keyboardShiftedCharacters[COMBAT_KEYBOARD_SCAN_CODES];
-uint8_t keyboardCompatibilityScans[COMBAT_KEYBOARD_COMPATIBILITY_CODES],keyboardCompatibilityReplacements[COMBAT_KEYBOARD_COMPATIBILITY_CODES];
+uint8_t keyboardCompatibilityReplacements[COMBAT_KEYBOARD_COMPATIBILITY_CODES];
 
-/* Fresh-child installation IO, not a replacement runtime reset. In particular
- * the saved-adapter FF sentinel must survive errors before video22D8 runs. */
-bool BtechImportStartupInitialData(const uint8_t *data,size_t bytes)
+/* 304E:42C2,431B,4374. The high-bit entries carry BIOS modifier masks.
+ * Shift-Tab and Shift-keypad-* have zero character bytes. */
+static void InitializeKeyboardTables(void)
 {
-    if (!data || bytes<0x10000) return false;
-    terminationFlag=MwReadNativeWord(data,0x0050);
-    aiUpdatesSuppressed=data[0x0EBA];unidentifiedField22=data[0x0EBB];
-    combatInputReplayCancelLatched=MwReadNativeWord(data,0x08AA);
-    for (uint16_t group=0;group<2;++group) heldDirectionKeyMasks[group]=data[0x4278+group];
-    for (uint16_t mask=0;mask<sizeof(heldDirectionMasks);++mask) heldDirectionMasks[mask]=data[0x43E3+mask];
-    criticalErrorHandlerInstalled=data[0x2860];
-    keyboardHandlersInstalled=data[0x4274];
-    mouseDriverInstalled=data[0x41E2];
-    divideErrorHookMarkedActive=data[0x4162];
-    videoAdapter=data[0x3FC4];
-    savedDivideErrorVector=(uint32_t)MwReadNativeWord(data,0x4165)|((uint32_t)MwReadNativeWord(data,0x4163)<<16);
-    pitChannel0DivisorShadow=MwReadNativeWord(data,0x41E7);
-    schedulerPeriod=MwReadNativeWord(data,0x41E9);schedulerCountdown=MwReadNativeWord(data,0x41EB);
-    schedulerActiveSlots=MwReadNativeWord(data,0x41ED);
-    for (uint16_t slot=0;slot<COMBAT_SCHEDULER_SLOTS;++slot)
+    static const uint8_t unshifted[COMBAT_KEYBOARD_SCAN_CODES]=
+        "\0\x1B" "1234567890-=\b\tqwertyuiop[]\r\x84" "asdfghjkl;'`"
+        "\x82\\zxcvbnm,./\x81*\x88 \xC0";
+    static const uint8_t shifted[COMBAT_KEYBOARD_SCAN_CODES]=
+        "\0\x1B!@#$%^&*()_+\b\0QWERTYUIOP{}\r\x84" "ASDFGHJKL:\"~"
+        "\x82|ZXCVBNM<>?\x81\0\x88 \xC0";
+    static const uint8_t keypad[]="789-456+1230.";
+    static const uint8_t replacements[COMBAT_KEYBOARD_COMPATIBILITY_CODES]={
+        0x57,0x58,COMBAT_KEY_INSERT,COMBAT_KEY_SCROLL_LOCK,COMBAT_KEY_UP,COMBAT_KEY_HOME,
+        COMBAT_KEY_LEFT,COMBAT_KEY_DOWN,COMBAT_KEY_RIGHT,0x53,COMBAT_KEY_ENTER
+    };
+
+    memcpy(keyboardUnshiftedCharacters,unshifted,sizeof(unshifted));
+    memcpy(keyboardShiftedCharacters,shifted,sizeof(shifted));
+    memcpy(keyboardShiftedCharacters+COMBAT_KEY_HOME,keypad,sizeof(keypad)-1);
+    /* The alphabetic rows carry 06, brackets and backslash carry 02.
+     * The two direction keypads encode the same nine directions. */
+    memset(keyboardScanTranslations,0,sizeof(keyboardScanTranslations));
+    memset(keyboardScanTranslations+COMBAT_KEY_Q,6,COMBAT_KEY_P-COMBAT_KEY_Q+1);
+    memset(keyboardScanTranslations+COMBAT_KEY_A,6,COMBAT_KEY_L-COMBAT_KEY_A+1);
+    memset(keyboardScanTranslations+COMBAT_KEY_Z,6,COMBAT_KEY_M-COMBAT_KEY_Z+1);
+    keyboardScanTranslations[0x1A]=keyboardScanTranslations[0x1B]=2;
+    keyboardScanTranslations[COMBAT_KEY_BACKSLASH]=2;
+    static const uint8_t letterKeys[]={COMBAT_KEY_D,COMBAT_KEY_C,COMBAT_KEY_X,COMBAT_KEY_Z,
+        COMBAT_KEY_A,COMBAT_KEY_Q,COMBAT_KEY_W,COMBAT_KEY_E,COMBAT_KEY_S};
+    static const uint8_t keypadKeys[]={COMBAT_KEY_RIGHT,COMBAT_KEY_PAGE_DOWN,COMBAT_KEY_DOWN,COMBAT_KEY_END,
+        COMBAT_KEY_LEFT,COMBAT_KEY_HOME,COMBAT_KEY_UP,COMBAT_KEY_PAGE_UP,COMBAT_KEY_KEYPAD_STOP};
+    _Static_assert(sizeof(letterKeys)==sizeof(keypadKeys),"Parallel direction key tables");
+    for (size_t i=0;i<sizeof(letterKeys);++i)
     {
-        /* Fresh EXEC only;2540 deliberately leaves these stale on reinstall. */
-        if (MwReadNativeWord(data,0x41EF+slot*4) || MwReadNativeWord(data,0x41F1+slot*4)) return false;
-        schedulerCallbacks[slot]=NULL;
-        schedulerTimings[slot].ticksRemaining=MwReadNativeWord(data,0x422F+slot*4);
-        schedulerTimings[slot].period=MwReadNativeWord(data,0x4231+slot*4);
+        uint8_t direction=(uint8_t)((i+1)<<KEYBOARD_ATTRIBUTE_DIRECTION_SHIFT);
+        keyboardScanTranslations[keypadKeys[i]]=direction;
+        keyboardScanTranslations[letterKeys[i]]|=direction|(1<<KEYBOARD_ATTRIBUTE_GROUP_SHIFT);
     }
-    keyboardCapsLockRequested=data[0x4275];keyboardBiosIntercept=data[0x4403];
-    keyboardLastKey=MwReadNativeWord(data,0x4276);
-    for (uint16_t scan=0;scan<COMBAT_KEYBOARD_SCAN_CODES;++scan)
-    {keyboardUnshiftedCharacters[scan]=data[0x42C2+scan];keyboardShiftedCharacters[scan]=data[0x431B+scan];}
-    for (uint16_t scan=0;scan<COMBAT_KEYBOARD_COMPATIBILITY_CODES;++scan)
-    {keyboardCompatibilityScans[scan]=data[0x43ED+scan];keyboardCompatibilityReplacements[scan]=data[0x43F8+scan];}
-    for (uint16_t scan=0;scan<sizeof(keyboardScanTranslations);++scan) keyboardScanTranslations[scan]=data[0x4374+scan];
-    return true;
+    directionTable=(BtechDirectionTable){.keys={
+        .directions={0,8,10,2,6,4,5,1,9,0},
+        .scans={0x59,0x5A,0x55,0x54,COMBAT_KEY_GRAVE,0x58,COMBAT_KEY_BACKSLASH,
+            COMBAT_KEY_KEYPAD_MINUS,COMBAT_KEY_KEYPAD_PLUS,0x56,0x57}
+    }};
+    memcpy(keyboardCompatibilityReplacements,replacements,sizeof(replacements));
 }
 
-/* EXEC/DFCE data projection only, not206D or a new game procedure. Clear
- * converted owners in the native4EDC..D5DF BSS interval; reload authored
- * scalars separately. Host bindings and campaign owners are untouched. */
-void BtechInitializeFreshStartupOwners(const uint8_t *data)
+/* Writable CS slots on EXEC. 0810:CE9E saves INT 24h at CE9A, while
+ * the later CFC4 saves it at CFC0. Both slots start clear. */
+static void InitializePlatformState(void)
 {
+    savedCriticalErrorVector=savedSampleIrqVector=0;
+    savedKeyboardVector=savedBiosTickVector=savedTimerVector=0;
+    keyboardScanMask=keyboardExtendedScanMask=UINT8_MAX;
+
+    /* 304E:2860,3FC4,4162..4166,41CA..426E. Keep the FF adapter sentinel
+     * through errors before 22D8. Reinstalling 2540 leaves stale slots. */
+    criticalErrorHandlerInstalled=0;
+    videoAdapter=VIDEO_ADAPTER_UNSAVED;
+    divideErrorHookMarkedActive=0;
+    savedDivideErrorVector=0;
+    memset(joystickPairInstalled,0,sizeof(joystickPairInstalled));
+    memset(joystickAxisCentres,0,sizeof(joystickAxisCentres));
+    memset(joystickAxisReciprocals,0,sizeof(joystickAxisReciprocals));
+    joystickTimingLoopCount=0;
+    mouseDriverInstalled=runtimeDelayActive=0;
+    runtimeDelayRemaining=0;
+    pitChannel0DivisorShadow=UINT16_MAX;
+    schedulerPeriod=schedulerCountdown=schedulerActiveSlots=0;
+    for (uint16_t slot=0;slot<COMBAT_SCHEDULER_SLOTS;++slot)
+    {
+        schedulerCallbacks[slot]=NULL;
+        schedulerTimings[slot]=(BtechSchedulerTiming){0};
+    }
+    keyboardHandlersInstalled=keyboardCapsLockRequested=keyboardBiosIntercept=0;
+    keyboardLastKey=0;
+    heldDirectionKeyMasks[0]=heldDirectionKeyMasks[1]=0;
+    InitializeKeyboardTables();
+}
+
+/* 304E:0050,084C,08AA,0E1C..0EBB. EXEC starts with grouping off.
+ * The separate 0810:206D stage reset turns it on. */
+void BtechInitializeFreshStartupOwners(void)
+{
+    InitializePlatformState();
+    terminationFlag=0;
+    combatInputReplayMode=combatInputReplayCancelLatched=0;
+    combatInputReplayFilename=NULL;
+    combatDispatchState=COMBAT_SCREEN_COCKPIT;
+    headingRadarSelected=0;
+    radarRangeShift=10;
+    viewScaleShift=7;
+    selectedWeaponMount=0;
+    mountGroupMode=0;
+    firingIndicatorBank1Pending=firingIndicatorBank0Pending=0;
+    unidentifiedField21=requestedPlayerForwardStepScale=0;
+    aiUpdatesSuppressed=unidentifiedField22=0;
+
+    /* DFCE clears these converted BSS fields separately from the tables. */
     fireCycleStartMount=requestedTorsoAngle=previousAimButtonState=0;
     for (uint16_t i=0;i<COMBAT_DECIMAL_FIELD_BYTES;++i) decimalFieldText[i]=0;
     for (uint16_t page=0;page<COMBAT_RADAR_CACHE_PAGES;++page)
@@ -106,15 +168,5 @@ void BtechInitializeFreshStartupOwners(const uint8_t *data)
         sideCompletionFlags[slot]=0;
     for (uint16_t slot=0;slot<COMBAT_MECH_SLOTS;++slot)
     {unitLastDrawParts[slot]=NULL;heatAimJitterTiers[slot]=0;heatSpeedPenalties[slot]=0;heatInhibitFlags[slot]=0;}
-    selectedWeaponMount=MwReadNativeWord(data,0x0E24);
-    radarRangeShift=MwReadNativeWord(data,0x0E20);
-    viewScaleShift=MwReadNativeWord(data,0x0E22);
-    requestedPlayerForwardStepScale=MwReadNativeWord(data,0x0EB4);
-    unidentifiedField21=MwReadNativeWord(data,0x0EB2);
-    mountGroupMode=data[0x0E26];
-    headingRadarSelected=data[0x0E1E];
-    combatDispatchState=MwReadNativeWord(data,0x0E1C);
-    firingIndicatorBank0Pending=data[0x0EAF];
-    firingIndicatorBank1Pending=data[0x0EAE];
     selectedHitObject=NULL;
 }
