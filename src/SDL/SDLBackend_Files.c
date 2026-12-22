@@ -1,6 +1,5 @@
 #include "mechwarrior/port_diagnostics.h"
 #include "mechwarrior/dos_files.h"
-#include "mechwarrior/original_data.h"
 #include <errno.h>
 #include <limits.h>
 #include <stdio.h>
@@ -249,23 +248,3 @@ void MwHostCloseProcessFiles(void)
  * with SDL I/O later. No loader decisions or retries live here. */
 MwDosFileCalls mwDosFiles = { HostOpenFileReadWrite, HostReadFile, HostCloseFile, HostSeekFile,HostCreateFile,HostWriteFile,
     HostGetDtaFilename,HostFindFirstSave,HostFindNextSave };
-
-/* The original operating-system loader supplied executable-authored data.
- * Read the private installation at that boundary, decode named objects once,
- * then release the bytes. This is not a replacement campaign bootstrap. */
-bool MwHostLoadCampaignMusicData(const char *executablePath)
-{
-    uint8_t header[0x1C],data[0x0A12];
-    FILE *file=fopen(executablePath,"rb");
-    if (!file) return false;
-    bool loaded=false;
-    if (fread(header,1,sizeof(header),file)!=sizeof(header) || header[0]!='M' || header[1]!='Z') goto finished;
-    uint16_t paragraphs=(uint16_t)(header[8]|((uint16_t)header[9]<<8));
-    long position=(long)paragraphs*0x10+(0x28BE -0x0800)*0x10;
-    if ((uint32_t)paragraphs*0x10<sizeof(header) || fseek(file,position,SEEK_SET)!=0) goto finished;
-    if (fread(data,1,sizeof(data),file)!=sizeof(data) || ferror(file)) goto finished;
-    loaded=MwImportCampaignMusicData(data,sizeof(data));
-finished:
-    if (fclose(file)!=0) loaded=false;
-    return loaded;
-}

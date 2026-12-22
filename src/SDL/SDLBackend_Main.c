@@ -28,18 +28,21 @@ static void ReleaseChildResources(void)
 }
 static bool ExecuteChild(const char *filename,const MwCampaignLaunch *launch,uint8_t audioCode,uint8_t *exitCode)
 {
-    char path[4096];
-    if (!MwHostDosPath(path, sizeof(path), installationDirectory, filename, true)) return true;
-    FILE *file=fopen(path,"rb");
-    if (!file) return true;
-    if (fclose(file)!=0) return true;
+    if (!strcmp(filename,launcherCombatFilename))
+    {
+        char path[4096];
+        if (!MwHostDosPath(path,sizeof(path),installationDirectory,filename,true)) return true;
+        FILE *file=fopen(path,"rb");
+        if (!file) return true;
+        if (fclose(file)!=0) return true;
+        ReleaseChildResources();
+        return MwSdlExecuteCombatChild(path,launch,audioCode,exitCode);
+    }
+    if (strcmp(filename,launcherCampaignFilename)) MwSdlFail("Unknown launcher child executable");
+    /* The campaign name identifies the resident EXEC target. Keep input,
+     * ticks, physical video and the resident exchange across child loads. */
     ReleaseChildResources();
-    if (!strcmp(filename,"BTECH.EXE")) return MwSdlExecuteCombatChild(path,launch,audioCode,exitCode);
-    if (strcmp(filename,"MW_MAIN.EXE")) MwSdlFail("Unknown launcher child executable");
-    /* Fresh DOS child image on EACH execution, then0002 decides new/resume.
-     * Keep input/ticks, physical video and resident exchange alive across EXEC. */
     MwInitializeCampaignData();
-    if (!MwHostLoadCampaignMusicData(path)) return true;
     *exitCode=(uint8_t)MwRunCampaignProgram(launch,audioCode);
     ReleaseChildResources();
     return false;
@@ -109,10 +112,8 @@ bool MwSdlInitialize(const char *gameDirectory,const char *captureDirectory)
 {
     if (initialized || strlen(gameDirectory)>=sizeof(installationDirectory)) return false;
     strcpy(installationDirectory,gameDirectory);
-    char path[4096];
     MwInitializeCampaignData();
-    if (!MwHostDosPath(path, sizeof(path), gameDirectory, "MW_MAIN.EXE", true)
-        || !MwHostLoadCampaignMusicData(path) || !MwHostSetOriginalGameDirectory(gameDirectory)) return false;
+    if (!MwHostSetOriginalGameDirectory(gameDirectory)) return false;
     MwInitializeResidentLauncher();
     if (!SDL_Init(SDL_INIT_VIDEO|SDL_INIT_AUDIO|SDL_INIT_EVENTS)) return false;
     const char *configuredSaveDirectory=getenv("MECHWARRIOR_SAVE_DIRECTORY");

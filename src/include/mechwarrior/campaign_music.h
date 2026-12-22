@@ -50,6 +50,7 @@ void MwRestoreBiosTimer(void);
 void MwTimerSetCallback(uint16_t slot,MwMusicTimerHandler handler,uint16_t rateShift);
 
 /* Native runtime DS28BE ownership. No live segment mirror. */
+void MwInitializeCampaignMusic(void);
 extern uint16_t midiTickDenominator,midiTickNumerator,midiTickRemainder;
 extern uint16_t midiBeatDivision,midiBarDivision;
 extern uint16_t midiStreamOffset,midiStreamSegment;

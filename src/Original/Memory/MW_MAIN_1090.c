@@ -8,6 +8,7 @@
 #include "mechwarrior/original_data.h"
 #include "mechwarrior/campaign_startup.h"
 #include "mechwarrior/campaign_events.h"
+#include "mechwarrior/campaign_music.h"
 #include "mechwarrior/campaign_state.h"
 #include "mechwarrior/campaign_pilots.h"
 #include "mechwarrior/campaign_contracts.h"
@@ -1440,4 +1441,5 @@ void MwInitializeCampaignData(void)
     MwInitializeCampaignUi();
     MwInitializeCampaignEvents();
     MwInitializeCampaignEventText();
+    MwInitializeCampaignMusic();
 }
