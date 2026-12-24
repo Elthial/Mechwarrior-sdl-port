@@ -54,6 +54,7 @@ void BtechProgramMain(uint16_t argumentCount,const char *const *arguments)
         if (combatDispatchState==COMBAT_SCREEN_COCKPIT) BtechRenderCockpitSceneAndHud();
         else
         {
+            if (btechHostCombatWork) btechHostCombatWork->pacePhase(BTECH_CPU_PANEL);
             BtechApplyBodyHeadingToMechParts();
             if (!playerUnitBinding || !playerUnitBinding->torso) /* Port failsafe; not an original DOS exit. */ MW_PORT_FAILSAFE("Rejected condition: !playerUnitBinding || !playerUnitBinding->torso");
             BtechUpdatePlayerMechPose(&playerUnitBinding->torso->object.prefix);
@@ -61,6 +62,7 @@ void BtechProgramMain(uint16_t argumentCount,const char *const *arguments)
             if (combatDispatchState==PLAYER_SCREEN_ORDERS) BtechRefreshLanceOrderScreen();
             else if (combatDispatchState==PLAYER_SCREEN_INSPECTION) BtechUpdateMechInspectionScreen(0);
             else if (combatDispatchState==PLAYER_SCREEN_TARGET_INSPECTION) BtechUpdateMechInspectionScreen(playerTargetSlot);
+            if (btechHostCombatWork) btechHostCombatWork->pacePhase(BTECH_CPU_PRESENT);
         }
         BtechUnregisterTransientWorldObjects();
         BtechDampJumpMotion();
@@ -119,12 +121,14 @@ void BtechFlashPlayerMechLoss(void)
         uint16_t colour=(flash&1)?COMBAT_LOSS_COLOUR_B:COMBAT_LOSS_COLOUR_A;
         if (combatDispatchState==COMBAT_SCREEN_COCKPIT)
         {
+            if (btechHostCombatWork) btechHostCombatWork->pacePhase(BTECH_CPU_FLASH_BEGIN);
             drawFillColour=(uint8_t)colour;drawLineColour=(uint8_t)colour;
             if (!playerPoseCameraContext) /* Port failsafe; not an original DOS exit. */ MW_PORT_FAILSAFE("Rejected condition: !playerPoseCameraContext");
             BtechCameraContext *camera=playerPoseCameraContext;
             BtechDrawStyledRectangle((uint16_t)camera->clipMinimumA,(uint16_t)camera->clipMinimumB,
                 (uint16_t)(camera->clipMaximumA-camera->clipMinimumA),(uint16_t)(camera->clipMaximumB-camera->clipMinimumB));
             BtechDrawCockpitBitmapPlacements();
+            if (btechHostCombatWork) btechHostCombatWork->pacePhase(BTECH_CPU_FLASH_END);
         }
         else BtechSetOverscanColour(colour);
         BtechWaitScaledRuntimeDelay(COMBAT_LOSS_FLASH_DELAY);

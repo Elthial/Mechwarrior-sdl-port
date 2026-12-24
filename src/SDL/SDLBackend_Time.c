@@ -2,6 +2,9 @@
 #include "mechwarrior/audio_devices.h"
 #include "mechwarrior/campaign_input.h"
 #include "mechwarrior/combat_sound.h"
+#include "mechwarrior/combat_cockpit.h"
+#include "mechwarrior/combat_orders.h"
+#include "mechwarrior/combat_video.h"
 #include "mechwarrior/combat_startup.h"
 #include "mechwarrior/combat_mpu.h"
 #include "mechwarrior/combat_platform.h"
@@ -46,6 +49,28 @@ enum { CONTROLS_BASE=6000,CONTROLS_SIGHT_LINE=400,COCKPIT_BASE=33000,COCKPIT_SIG
 static BtechCombatWork lanceWork;
 static bool paceIteration;
 static unsigned lancemates;
+static uint16_t panel;
+static bool loadPanel;
+static uint64_t flashStarted,flashBusTime,cockpitPageCycles;
+
+/* 0810:0090 selects the screen. Its editor can change the dispatch word
+ * again before the end of the same tick. Charge the actual draw and any
+ * resource reload, including inspection -> orders and orders -> cockpit. */
+static uint64_t PanelCycles(void)
+{
+    enum { INSPECT=350000,LOAD_INSPECTION=980000,LEAVE_INSPECTION=2870000,
+        LOAD_MAP=1500000,MAP_SETUP=85000,MAP_VECTOR=400,RETURN_COCKPIT=1490000,
+        MAP_WORD_VERTEX=650,ORDER_PANELS=12500,ORDER_WINGMATE=20000 };
+    if (panel!=PLAYER_SCREEN_ORDERS)
+        return INSPECT+(loadPanel?LOAD_INSPECTION:0)+
+            (combatDispatchState!=panel?LEAVE_INSPECTION:0);
+    uint64_t work=loadPanel?LOAD_MAP:0;
+    if (lanceWork.wideVectors) work+=MAP_SETUP+(uint64_t)lanceWork.wideVectors*MAP_VECTOR;
+    work+=(uint64_t)lanceWork.wordVertices*MAP_WORD_VERTEX;
+    if (combatDispatchState==PLAYER_SCREEN_ORDERS) work+=ORDER_PANELS+lancemates*ORDER_WINGMATE;
+    if (combatDispatchState==COMBAT_SCREEN_COCKPIT) work+=RETURN_COCKPIT;
+    return work;
+}
 
 /* Two and three friendly units share one calibration. Surface queries
  * can scan many objects without reaching a patch boundary test. Count
@@ -70,8 +95,16 @@ static uint64_t CombatCycles(BtechCpuPhase phase)
     if (phase==BTECH_CPU_CONTROLS)
         return CONTROLS_BASE+terrain+(uint64_t)lanceWork.sightLines*CONTROLS_SIGHT_LINE;
     terrain+=(uint64_t)lanceWork.patchTests*PATCH_TEST;
-    if (phase==BTECH_CPU_COCKPIT)
-        return COCKPIT_BASE+terrain+(uint64_t)lanceWork.sightLines*COCKPIT_SIGHT_LINE;
+    uint64_t simulation=COCKPIT_BASE+terrain+(uint64_t)lanceWork.sightLines*COCKPIT_SIGHT_LINE;
+    if (phase==BTECH_CPU_COCKPIT) return simulation;
+    if (panel)
+    {
+        /* The approach to 0090 depends on how many units query the surface. */
+        enum { PANEL_BASE=4000,PANEL_QUERY=6000 };
+        simulation=simulation-COCKPIT_BASE+PANEL_BASE+(uint64_t)lanceWork.surfaceQueries*PANEL_QUERY;
+        return phase==BTECH_CPU_PANEL?simulation:simulation+PanelCycles();
+    }
+    if (cockpitPageCycles) return cockpitPageCycles;
     if (lancemates<COMBAT_LANCE_SLOTS-1) return PartialLanceCycles();
     return LANCE_BASE+terrain+(uint64_t)lanceWork.sightLines*SIGHT_LINE+
         (uint64_t)lanceWork.wordVertices*WORD_VERTEX+
@@ -87,8 +120,29 @@ static void PaceCombatPhase(BtechCpuPhase phase)
 {
     /* One cumulative deadline. Let the PIT run between weapon dispatch,
      * gait updates and page presentation without charging the work twice. */
-    if (combatDispatchState!=COMBAT_SCREEN_COCKPIT) {btechHostCombatWork=NULL;return;}
-    if (paceIteration) WaitCpuDeadline(cpuIterationStarted+CombatDuration(CombatCycles(phase)));
+    if (phase==BTECH_CPU_PANEL)
+    {
+        panel=combatDispatchState;
+        loadPanel=panel==PLAYER_SCREEN_ORDERS?orderScreenFullRedrawPending:inspectionReloadPending;
+    }
+    /* Each 01C0 fill and bitmap pass precedes a separate native 24-IRQ
+     * wait. Only the video traffic since that pass began belongs to it. */
+    if (phase==BTECH_CPU_FLASH_BEGIN)
+    {
+        flashStarted=SDL_GetTicksNS();flashBusTime=CombatDuration(0);
+        return;
+    }
+    if (phase==BTECH_CPU_FLASH_END)
+    {
+        enum { FLASH_DRAW=10000 };
+        if (paceIteration) WaitCpuDeadline(flashStarted+CombatDuration(FLASH_DRAW)-flashBusTime);
+        return;
+    }
+    uint64_t cycles=CombatCycles(phase);
+    /* The post-swap EGA page copy still incurs bus time. It does not
+     * repeat the polygon and sprite work of the just-rendered cockpit. */
+    if (phase==BTECH_CPU_PRESENT && !panel && cockpitFullRedrawPending) cockpitPageCycles=cycles;
+    if (paceIteration) WaitCpuDeadline(cpuIterationStarted+CombatDuration(cycles));
 }
 uint64_t MwSdlBeginCombatIteration(bool pace)
 {
@@ -102,11 +156,10 @@ uint64_t MwSdlBeginCombatIteration(bool pace)
     cpuIterationStarted=SDL_GetTicksNS();combatCpuActive=true;paceIteration=pace;
     videoReadBytes=videoWriteBytes=0;
     btechHostCombatWork=NULL;
-    /* Keep the accepted solo and orders profile. The player occupies slot 0. */
-    lancemates=0;
-    if (combatDispatchState==COMBAT_SCREEN_COCKPIT)
-        for (unsigned slot=1;slot<COMBAT_LANCE_SLOTS;++slot)
-            if (unitBindings[slot].mech) ++lancemates;
+    /* Preserve solo pacing. The player occupies slot 0. */
+    lancemates=0;panel=COMBAT_SCREEN_COCKPIT;cockpitPageCycles=0;
+    for (unsigned slot=1;slot<COMBAT_LANCE_SLOTS;++slot)
+        if (unitBindings[slot].mech) ++lancemates;
     if (lancemates)
     {
         lanceWork=(BtechCombatWork){.pacePhase=PaceCombatPhase};

@@ -18,7 +18,8 @@ extern void (*btechHostPaceCombatCpu)(void);
 /* Optional work counters for the host clock. These never enter DOS state. */
 typedef enum BtechCpuPhase
 {
-    BTECH_CPU_CONTROLS, BTECH_CPU_COCKPIT, BTECH_CPU_PRESENT
+    BTECH_CPU_CONTROLS, BTECH_CPU_COCKPIT, BTECH_CPU_PRESENT,
+    BTECH_CPU_PANEL, BTECH_CPU_FLASH_BEGIN, BTECH_CPU_FLASH_END
 } BtechCpuPhase;
 typedef struct BtechCombatWork
 {

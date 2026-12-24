@@ -47,10 +47,24 @@ entry each iteration. Roster gaps and enemy count do not select a profile.
 Controls, cockpit entry and page presentation share one iteration start.
 Waiting at those points lets the speaker timer advance between a weapon
 shot and a footstep. Time already spent counts toward the final deadline.
-The solo cockpit and orders screen retain the original port calibration
+Solo play retains the original port calibration
 of 24,080 cycles plus 263,005 cycles per 14,154 video bytes. All profiles
 charge EGA bus time separately.
 
 This is an estimate for live play. Different deployments, views, CPU
 budgets and host load can change timing. The game needs no DOS executables,
 recordings or timing tables from a particular battle.
+
+## Orders, inspection and loss
+
+With a lancemate present, the CPU estimate follows the screen selected
+after movement and AI. The orders editor can select another screen while
+drawing. The host accounts for loading the map, reusing or redrawing it,
+inspecting a 'Mech and reloading the cockpit separately. A full cockpit
+page copy after the swap incurs EGA bus time without a second drawing cost.
+
+The original loop still waits for the orders timer and runs the loss
+sequence. Each cockpit flash fills the viewport and redraws its struts
+before waiting 24 timer interrupts. Other screens change the border.
+At 2500 cycles/ms the measured DOS sequences took about 2.20 and 2.03
+seconds respectively. CPU pacing leaves the PIT frequency unchanged.
