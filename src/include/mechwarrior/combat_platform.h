@@ -23,6 +23,7 @@ typedef enum BtechCpuPhase
 typedef struct BtechCombatWork
 {
     uint32_t sightLines,terrainSamples,patchTests,wordVertices,wideVectors,polygonFills,radarRedraws;
+    uint32_t surfaceQueries,viewProjections,wideFacingTests;
     void (*pacePhase)(BtechCpuPhase phase);
 } BtechCombatWork;
 extern BtechCombatWork *btechHostCombatWork;

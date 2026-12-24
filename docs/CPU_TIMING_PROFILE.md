@@ -31,17 +31,24 @@ samples, surface patch tests, vertex cache requests on both geometry paths,
 EGA polygon fills, video traffic and terrain radar redraws. Two scenes with
 similar video traffic can require very different amounts of CPU work.
 
-The costs in `SDLBackend_Time.c` estimate original instructions per operation.
+The four-unit costs in `SDLBackend_Time.c` estimate instructions per operation.
 They come from replaying the 1989 DOS loop and comparing scenarios 30 and 6
 at 2500 cycles/ms. For example, the first ordinary tick used 178 terrain
 samples in the attack and 942 in the defence. The original instruction
 counts were 516,030 and 897,900. The estimates are 516,859 and 898,233.
 
+With two or three friendly units the same estimate ran up to 15% slow in
+the measured missions. These deployments share a separate estimate for
+the complete tick. It counts world surface queries, view projections and
+wide polygon facing tests, including work discarded before drawing. The
+host selects the estimate by counting occupied friendly slots at cockpit
+entry each iteration. Roster gaps and enemy count do not select a profile.
+
 Controls, cockpit entry and page presentation share one iteration start.
 Waiting at those points lets the speaker timer advance between a weapon
 shot and a footstep. Time already spent counts toward the final deadline.
 The solo cockpit and orders screen retain the original port calibration
-of 24,080 cycles plus 263,005 cycles per 14,154 video bytes. Both profiles
+of 24,080 cycles plus 263,005 cycles per 14,154 video bytes. All profiles
 charge EGA bus time separately.
 
 This is an estimate for live play. Different deployments, views, CPU

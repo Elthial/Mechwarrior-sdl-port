@@ -112,6 +112,7 @@ uint16_t BtechTestSurfacePatches(BtechSurfaceQueryResult *result,const BtechPosi
 uint16_t BtechQueryWorldSurface(BtechSurfaceQueryResult *result,const BtechPosition3D *position,
     BtechWorldObjectPrefix *const *objects,int16_t objectCount)
 {
+    if (btechHostCombatWork) ++btechHostCombatWork->surfaceQueries;
     if (!surfaceResourceBank.allocation.bytes) return 0; /* Leave old result entirely untouched. */
     const BtechSurfaceDefinition *surface=result->surface;
     if (surface && !surface->priorityClass)

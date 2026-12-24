@@ -45,6 +45,21 @@ enum { CONTROLS_BASE=6000,CONTROLS_SIGHT_LINE=400,COCKPIT_BASE=33000,COCKPIT_SIG
     VIDEO_READ=5,VIDEO_WRITE=8 };
 static BtechCombatWork lanceWork;
 static bool paceIteration;
+static unsigned lancemates;
+
+/* Two and three friendly units share one calibration. Surface queries
+ * can scan many objects without reaching a patch boundary test. Count
+ * projection and facing work even for geometry discarded before filling. */
+static uint64_t PartialLanceCycles(void)
+{
+    enum { BASE=37500,LINE=200,SAMPLE=225,PATCH=515,SURFACE=3540,
+        VERTEX=158,PROJECTION=1975,FACING=920,FILL=800,READ_COST=4,WRITE_COST=1 };
+    return BASE+(uint64_t)lanceWork.sightLines*LINE+(uint64_t)lanceWork.terrainSamples*SAMPLE+
+        (uint64_t)lanceWork.patchTests*PATCH+(uint64_t)lanceWork.surfaceQueries*SURFACE+
+        (uint64_t)lanceWork.wordVertices*VERTEX+(uint64_t)lanceWork.viewProjections*PROJECTION+
+        (uint64_t)lanceWork.wideFacingTests*FACING+(uint64_t)lanceWork.polygonFills*FILL+
+        (uint64_t)lanceWork.radarRedraws*RADAR_REDRAW+videoReadBytes*READ_COST+videoWriteBytes*WRITE_COST;
+}
 
 static uint64_t CombatCycles(BtechCpuPhase phase)
 {
@@ -57,6 +72,7 @@ static uint64_t CombatCycles(BtechCpuPhase phase)
     terrain+=(uint64_t)lanceWork.patchTests*PATCH_TEST;
     if (phase==BTECH_CPU_COCKPIT)
         return COCKPIT_BASE+terrain+(uint64_t)lanceWork.sightLines*COCKPIT_SIGHT_LINE;
+    if (lancemates<COMBAT_LANCE_SLOTS-1) return PartialLanceCycles();
     return LANCE_BASE+terrain+(uint64_t)lanceWork.sightLines*SIGHT_LINE+
         (uint64_t)lanceWork.wordVertices*WORD_VERTEX+
         (uint64_t)lanceWork.wideVectors*WIDE_VECTOR+(uint64_t)lanceWork.polygonFills*POLYGON_FILL+
@@ -87,14 +103,15 @@ uint64_t MwSdlBeginCombatIteration(bool pace)
     videoReadBytes=videoWriteBytes=0;
     btechHostCombatWork=NULL;
     /* Keep the accepted solo and orders profile. The player occupies slot 0. */
+    lancemates=0;
     if (combatDispatchState==COMBAT_SCREEN_COCKPIT)
         for (unsigned slot=1;slot<COMBAT_LANCE_SLOTS;++slot)
-            if (unitBindings[slot].mech)
-            {
-                lanceWork=(BtechCombatWork){.pacePhase=PaceCombatPhase};
-                btechHostCombatWork=&lanceWork;
-                break;
-            }
+            if (unitBindings[slot].mech) ++lancemates;
+    if (lancemates)
+    {
+        lanceWork=(BtechCombatWork){.pacePhase=PaceCombatPhase};
+        btechHostCombatWork=&lanceWork;
+    }
     return duration;
 }
 void MwSdlPaceCombatCpu(void)

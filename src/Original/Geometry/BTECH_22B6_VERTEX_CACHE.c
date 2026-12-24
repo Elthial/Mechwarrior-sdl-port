@@ -83,6 +83,7 @@ void BtechCacheRotatedGeometryVector(uint8_t vectorIndex)
  * uint64_t only transports those48 bits. Callers test signed HIGH WORD. */
 uint64_t BtechGetWidePolygonFacingDotHighWord(uint8_t normalIndex,uint8_t firstVertexIndex)
 {
+    if (btechHostCombatWork) ++btechHostCombatWork->wideFacingTests;
     if (useViewBasisDirectly)
     {
         if (normalIndex>=GEOMETRY_CACHE_VERTICES || firstVertexIndex>=GEOMETRY_CACHE_VERTICES) /* Port failsafe; not an original DOS exit. */ MW_PORT_FAILSAFE("Rejected condition: normalIndex>=GEOMETRY_CACHE_VERTICES || firstVertexIndex>=GEOMETRY_CACHE_VERTICES"); /* FF geometry overread is outside the recovered array. */
