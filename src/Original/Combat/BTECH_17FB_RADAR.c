@@ -3,6 +3,7 @@
 #include "mechwarrior/combat_startup.h"
 #include "mechwarrior/combat_import.h"
 #include "mechwarrior/combat_orders.h"
+#include "mechwarrior/combat_platform.h"
 #include <stdlib.h>
 
 /*17FB:1C84. Terrain pixels and page-interleaved contact backgrounds. Previous
@@ -28,6 +29,7 @@ void BtechDrawTerrainRadar(void)
     uint16_t mapY=TERRAIN_TILE_COLUMNS-halfHeight-BtechShiftSignedDwordRightLow(player->positionB,TERRAIN_WORLD_CELL_SHIFT);
     if (mapX!=radarMapOriginX || mapY!=radarMapOriginY || cockpitFullRedrawPending || tickDiscontinuity)
     {
+        if (btechHostCombatWork) ++btechHostCombatWork->radarRedraws;
         radarMapOriginX=mapX;radarMapOriginY=mapY;drawPolygonFilled=true;
         if (hudColourSchemeIndex>=COMBAT_HUD_COLOUR_SCHEMES) /* Port failsafe; not an original DOS exit. */ MW_PORT_FAILSAFE("Rejected condition: hudColourSchemeIndex>=COMBAT_HUD_COLOUR_SCHEMES");
         drawLineColour=(uint8_t)hudColourSchemes[hudColourSchemeIndex].radarBackground;

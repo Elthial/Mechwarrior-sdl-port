@@ -19,7 +19,7 @@ static uint64_t generatedFrames,playbackFrames,lateFrames,underrunFrames;
 static uint64_t audioStartedNanoseconds,clockSkippedFrames;
 static uint32_t playbackLeadFrames;
 static uint32_t leadFrames;
-static uint32_t speakerDivisor;
+static uint32_t speakerDivisor,pendingDivisor;
 static uint8_t speakerControl,periodLow;
 static bool highByteNext,counting;
 static double audioTime,speakerPhase,sampleCycles,sampleIntegral;
@@ -104,7 +104,7 @@ bool MwSdlInitializeAudio(void)
         fflush(stdout);
     }
     audioTime=speakerPhase=sampleCycles=sampleIntegral=0;queuedCount=0;
-    speakerControl=0;speakerDivisor=0x10000;highByteNext=counting=false;
+    speakerControl=0;speakerDivisor=0x10000;pendingDivisor=0;highByteNext=counting=false;
     return true;
 failed:
     {
@@ -123,6 +123,16 @@ void MwSdlAdvanceAudio(double pitTime)
     while (audioTime<pitTime)
     {
         double duration=fmin(pitTime-audioTime,cyclesPerSample-sampleCycles);
+        /* 8254 mode 3 loads a replacement count at the next half-cycle
+         * boundary. Split the sample there, even with the speaker muted. */
+        bool reload=false,falling=false;
+        if (pendingDivisor)
+        {
+            double highClocks=(speakerDivisor+1)/2;
+            falling=speakerPhase<highClocks;
+            double remaining=(falling?highClocks:speakerDivisor)-speakerPhase;
+            if (remaining<=duration) {duration=remaining;reload=true;}
+        }
         if (counting && (speakerControl&SPEAKER_GATE_BITS)==SPEAKER_GATE_BITS)
         {
             double duty=(double)((speakerDivisor+1)/2)/speakerDivisor;
@@ -135,7 +145,12 @@ void MwSdlAdvanceAudio(double pitTime)
                 sampleIntegral+=amplitude*(sin(start+angular*duration)-sin(start))/angular;
             }
         }
-        if (counting && (speakerControl&1)) speakerPhase=fmod(speakerPhase+duration,speakerDivisor);
+        if (reload)
+        {
+            speakerDivisor=pendingDivisor;pendingDivisor=0;
+            speakerPhase=falling?(speakerDivisor+1)/2:0;
+        }
+        else if (counting && (speakerControl&1)) speakerPhase=fmod(speakerPhase+duration,speakerDivisor);
         audioTime+=duration;sampleCycles+=duration;
         if (sampleCycles>=cyclesPerSample-1e-8)
         {
@@ -174,17 +189,24 @@ void MwSdlAdvanceAudio(double pitTime)
 void MwSdlWriteSpeakerPort(uint16_t port,uint8_t value)
 {
     if (port==PIT_CONTROL_PORT && value==PIT_CHANNEL2_SQUARE_WAVE)
-    {highByteNext=false;counting=false;speakerPhase=0;return;}
+    {highByteNext=false;counting=false;pendingDivisor=0;speakerPhase=0;return;}
     if (port==PIT_CHANNEL2_PORT)
     {
         if (!highByteNext) {periodLow=value;highByteNext=true;return;}
-        uint16_t period=periodLow|((uint16_t)value<<8);
-        speakerDivisor=period?period:0x10000;
-        highByteNext=false;counting=true;speakerPhase=0;return;
+        uint32_t period=periodLow|((uint16_t)value<<8);
+        if (!period) period=0x10000;
+        if (counting && (speakerControl&1)) pendingDivisor=period;
+        else {speakerDivisor=period;speakerPhase=0;}
+        highByteNext=false;counting=true;return;
     }
     if (port==SPEAKER_CONTROL_PORT)
     {
-        if (!(value&1)) speakerPhase=0; /* Gate-low holds mode3 counter. */
+        if (!(value&1))
+        {
+            /* A new gate trigger starts high with the latest complete count. */
+            if (pendingDivisor) {speakerDivisor=pendingDivisor;pendingDivisor=0;}
+            speakerPhase=0;
+        }
         speakerControl=value;return;
     }
     MwSdlFail("Unsupported speaker hardware write");

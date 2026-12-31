@@ -4,7 +4,7 @@
 #include "mechwarrior/combat_world.h"
 /* Modal text references replace the unobserved near string offsets. */
 typedef struct BtechDialogMessagePair {const char *firstText,*secondText;} BtechDialogMessagePair;
-extern char simulationText[11],pausedText[7],retreatQuestionText[14],retreatChoiceText[14];
+extern char simulationText[11],pausedText[7],retreatQuestionText[15],retreatChoiceText[14];
 extern uint16_t savedLineColour,savedFillColour,savedCopySourcePage,savedDrawPage;
 extern uint16_t savedTextBackground,savedTextForeground,savedPolygonFilled,savedPolygonClip;
 void BtechShowSimulationPausedDialog(void);
@@ -118,7 +118,6 @@ void BtechUpdateHeatGauge(int16_t heatLevel);
 void BtechDrawForwardMovementGauge(int16_t forwardScale);
 void BtechUpdateJumpChargeGauge(int16_t jumpCharge);
 void BtechPresentHudRectangleIfReady(uint16_t x,uint16_t y,uint16_t width,uint16_t height);
-bool BtechImportCockpitInitialData(const uint8_t *data,size_t bytes);
 void BtechSetCockpitCameraViewport(BtechCameraContext *camera);
 void BtechResetHudGaugeCaches(void);
 void BtechRefreshCockpitViewportAndGauges(void);

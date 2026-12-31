@@ -11,7 +11,6 @@ extern uint16_t combatMpuDataPort,combatMpuStatusPort,combatMpuCommandPort,comba
 extern uint8_t combatMpuInstalled,combatMpuPicUnmask,combatMpuVector;
 extern uint32_t combatMpuPreviousVector;
 extern uint16_t combatMpuInstrumentOffset,combatMpuInstrumentSelector;
-bool BtechImportMpuInitialData(const uint8_t *data,size_t bytes);
 uint16_t BtechInstallMpuInterruptHandler(uint16_t unusedBasePort,uint8_t irq);
 uint16_t BtechSendMpuCommandAndWaitAck(uint8_t command);
 uint16_t BtechSendMpuCommandStack(uint8_t command);

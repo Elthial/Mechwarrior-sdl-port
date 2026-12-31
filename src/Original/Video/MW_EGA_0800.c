@@ -93,21 +93,22 @@ bool EgaDosReadFontFile(uint16_t bufferOffset, uint16_t byteCount, uint16_t file
     }
     else
     {
-        /* DOS transfers may cross named owners. Preserve stale bytes and
-         * partial/error writes, then scatter back into the canonical owners.
-         * This temporary IO window is not persistent game state or a DS mirror. */
+        /* The 03E8 request at 0D5D extends past the bitmap into the loader.
+         * Stage the full request but preserve only the writable prefix, even
+         * for partial writes on error. A short read never touches the code. */
+        uint32_t writable = bufferOffset < EGA_FONT_DATA_END ? EGA_FONT_DATA_END - bufferOffset : 0;
+        if (writable > byteCount) writable = byteCount;
         uint8_t *transferBuffer = malloc(byteCount != 0 ? byteCount : 1);
         if (transferBuffer == NULL) /* Port failsafe; not an original DOS exit. */ MW_PORT_FAILSAFE("Rejected condition: transferBuffer == NULL");
-        for (uint32_t byteIndex = 0; byteIndex < byteCount; ++byteIndex)
+        for (uint32_t byteIndex = 0; byteIndex < writable; ++byteIndex)
             transferBuffer[byteIndex] = EgaReadOverlayByte((uint16_t)(bufferOffset + byteIndex));
         readFailed = mwDosFiles.read(transferBuffer, byteCount, fileHandle, &bytesReadOrError);
-        for (uint32_t byteIndex = 0; byteIndex < byteCount; ++byteIndex)
+        for (uint32_t byteIndex = 0; byteIndex < writable; ++byteIndex)
             EgaWriteOverlayByte((uint16_t)(bufferOffset + byteIndex), transferBuffer[byteIndex]);
         free(transferBuffer);
     }
     /* A long second font can overwrite the executing loader's machine code.
-     * Compiled C cannot pretend to execute those changed opcodes. The bytes
-     * have been written, but this native self-modification is unsupported. */
+     * Compiled C cannot execute those changed opcodes. */
     if (!readFailed && bytesReadOrError != 0 && (uint32_t)bufferOffset + bytesReadOrError > EGA_FONT_DATA_END) /* Port failsafe; not an original DOS exit. */ MW_PORT_FAILSAFE("Rejected condition: !readFailed && bytesReadOrError != 0 && (uint32_t)bufferOffset + bytesReadOrError > EGA_FONT_DATA_END");
     return readFailed;
 }

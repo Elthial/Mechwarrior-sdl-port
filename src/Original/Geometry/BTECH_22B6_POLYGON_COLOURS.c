@@ -3,7 +3,7 @@
 #include <stdlib.h>
 
 /*22B6:6501. Record colours, optional normal shade and ordered palette remap.
- * The authored CS table is imported once, not rebuilt from the SDL palette. */
+ * 476D supplies the shade deltas independently of the selected palette. */
 void BtechSelectPolygonColoursAndShade(const BtechRenderPolygon *polygon)
 {
     if (graphicsColourMode)

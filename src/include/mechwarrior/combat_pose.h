@@ -37,7 +37,6 @@ extern uint8_t chassisAnimationAvailability[COMBAT_MECH_TEMPLATES][UNIT_ANIMATIO
 extern BtechPooledWorldObject *activeUnitPositionedObject,*activeUnitTorsoObject;
 extern BtechMechState *activeMechState;
 extern BtechMechTemplate *activeMechTemplate;
-bool BtechImportPoseInitialData(const uint8_t *data,size_t bytes);
 void BtechApplyBodyHeadingToMechParts(void);
 void BtechRemoveBodyHeadingFromMechParts(void);
 void BtechClearObjectMotionTail(BtechPooledWorldObject *object);

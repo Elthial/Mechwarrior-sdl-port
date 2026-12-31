@@ -2,12 +2,14 @@
 #include "mechwarrior/combat_surface.h"
 #include "mechwarrior/combat_render.h"
 #include "mechwarrior/combat_startup.h"
+#include "mechwarrior/combat_platform.h"
 #include <stdlib.h>
 
 /*0810:D190. Same-sign shortcuts precede the potentially overflowing sum.
  * Boundary equality is inside. No bank and zero boundaries both reject. */
 uint8_t BtechTestPatchBoundaryHalfPlanes(const BtechSurfacePatch *patch,uint16_t queryA,uint16_t queryB)
 {
+    if (btechHostCombatWork) ++btechHostCombatWork->patchTests;
     if (!surfaceResourceBank.allocation.bytes) return 0;
     uint16_t count=patch->boundaryCount;
     if (!count) return 0;
@@ -110,6 +112,7 @@ uint16_t BtechTestSurfacePatches(BtechSurfaceQueryResult *result,const BtechPosi
 uint16_t BtechQueryWorldSurface(BtechSurfaceQueryResult *result,const BtechPosition3D *position,
     BtechWorldObjectPrefix *const *objects,int16_t objectCount)
 {
+    if (btechHostCombatWork) ++btechHostCombatWork->surfaceQueries;
     if (!surfaceResourceBank.allocation.bytes) return 0; /* Leave old result entirely untouched. */
     const BtechSurfaceDefinition *surface=result->surface;
     if (surface && !surface->priorityClass)

@@ -18,21 +18,22 @@ enum { TACTICAL_AVOIDING=1,TACTICAL_TARGET_VALUE_FLOOR=-100,
     TACTICAL_OBJECTIVE_COMMIT_ROLL=10,TACTICAL_RETREAT_X=0xB480,TACTICAL_RETREAT_Y=0x65C0 };
 enum { OBJECTIVE_CANDIDATE_DISTANCE_LIMIT=0xFFFF,OBJECTIVE_DEFENDER_RADIUS=0x7080,
     AI_RECOVERY_TICK_MASK=7,AI_RECOVERY_ROLL_LIMIT=2,AI_LEFT_LEG_ACTUATOR=2,AI_RIGHT_LEG_ACTUATOR=3 };
-/* These actual numeric cursor values become the reused native heading WORD. */
+/* 7BC6/7C29. The DOS side-index cursor is also a heading on entry to 7E3A. */
+enum { TACTICAL_CONTROL_SIDE_START=0xD344,TACTICAL_CONTROL_STRIDE=0x55 };
 extern uint8_t boundaryMaskByCode[TACTICAL_BOUNDARY_CODES];
 extern const uint16_t *activeSideRule;
 extern uint16_t tacticalThreatUnitSlots[COMBAT_MECH_SLOTS],tacticalThreatHeadings[COMBAT_MECH_SLOTS];
 extern int32_t unitDistancesToSpecialTarget[COMBAT_MECH_SLOTS];
 extern uint16_t opposingSideFirstUnitSlots[2];
 void BtechUpdateAiMechUnits(void);
-void BtechCoordinateSpecialObjectiveUnits(void);
+void BtechCoordinateSpecialObjectiveUnits(uint16_t lastAnimationIndex);
 void BtechUpdateTacticalNavigation(void);
 /* Choose engagement tactics from lance orders, visible threats and mission goals. */
-void BtechSelectUnitTacticalState(void);
+void BtechSelectUnitTacticalState(uint16_t selectedHeading);
 void BtechApplyActiveUnitTacticalSteering(uint16_t desiredHeading);
 void BtechSelectActiveUnitContext(uint16_t unitSlot);
 uint16_t BtechShouldDisengageForWeaponsOrStructure(void);
-uint8_t BtechHasNearbyVisibleThreat(void);
+uint8_t BtechHasNearbyVisibleThreat(uint16_t *sideCursor);
 void BtechRefreshTargetAndNavigate(void);
 void BtechUpdateUnitWeaponRangeThresholds(void);
 void BtechScoreAndSelectTacticalTarget(void);

@@ -1,4 +1,5 @@
 #include "mechwarrior/combat_render.h"
+#include "mechwarrior/combat_platform.h"
 #include <stdlib.h>
 
 /*22B6:0D8C. Swap the three off-diagonal WORD pairs; mode stays unchanged. */
@@ -71,6 +72,7 @@ void BtechTransformViewVector(const BtechPosition3D *input,const BtechOrientatio
  * its byte subtract differs from full-CX LOOP, and initial CX0 runs65536 shifts. */
 uint16_t BtechProjectViewPosition(const BtechPosition3D *input,BtechPosition3D *output)
 {
+    if (btechHostCombatWork) ++btechHostCombatWork->viewProjections;
     const uint32_t *source[]={&input->positionA,&input->positionC};
     uint32_t *destination[]={&output->positionA,&output->positionB};
     uint16_t retainedCx;

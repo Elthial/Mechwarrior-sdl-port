@@ -2,8 +2,9 @@
 
 The public project needs a C17 compiler and CMake 3.20 or later. A playable build
 also needs SDL3 3.2 or later, supplied as an installed CMake package or an existing
-source checkout. Dependencies are never downloaded automatically. Windows x64
-is the currently qualified runtime target.
+source checkout. CMake fetches the pinned Munt and Nuked-OPL3 sources unless
+you supply local checkouts through `MECHWARRIOR_MT32_SOURCE_DIR` and
+`MECHWARRIOR_NUKED_OPL_SOURCE_DIR`. No original game files are build inputs.
 
 ## Windows
 

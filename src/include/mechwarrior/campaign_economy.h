@@ -130,6 +130,8 @@ extern uint16_t pilotWageAmounts[CAMPAIGN_ROSTER_SLOTS];
 extern uint8_t pilotDepartureFlagTail;
 extern uint8_t notificationPending[CAMPAIGN_NOTIFICATION_COUNT];
 
+void MwInitializeCampaignDirectories(void);
+void MwInitializeCampaignEconomy(void);
 void MwGenerateUnitStock(uint16_t stockKindRangeIndex, uint16_t tierThreeRolls,
     uint16_t tierTwoRolls, uint16_t tierOneRolls);
 void MwRefreshMarketUnitStock(void);

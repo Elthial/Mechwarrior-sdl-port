@@ -1,5 +1,5 @@
 #include "mechwarrior/combat_adlib.h"
-#include "mechwarrior/native_address.h"
+#include "mechwarrior/combat_installation.h"
 #include <string.h>
 
 BtechAdlibNoteReferences combatAdlibNoteReferences;
@@ -22,43 +22,54 @@ _Static_assert(sizeof(BtechAdlibWordInstrument)==0x38,"Native two-operator WORD 
 _Static_assert(offsetof(BtechAdlibWordInstrument,carrier)==0x1A,"Native carrier parameter offset");
 _Static_assert(offsetof(BtechAdlibNoteReferences,fields.percussionMasks)==14,"Native count/mask overlap");
 
-bool BtechImportAdlibInitialData(const uint8_t *data,size_t bytes)
+void BtechInitializeFreshAdlibOwners(void)
 {
-    if (!data || bytes<0x10000) return false;
-    memcpy(combatAdlibNoteReferences.bytes,data+0x2B86,25);
-    memcpy(combatAdlibDefaultInstruments,data+0x2BA0,sizeof(combatAdlibDefaultInstruments));
-    memcpy(combatAdlibOperatorMapping,data+0x2C10,sizeof(combatAdlibOperatorMapping));
-    memcpy(combatAdlibRegisterOffsets,data+0x2C2C,sizeof(combatAdlibRegisterOffsets));
-    memcpy(combatAdlibCarrierFlags,data+0x2C3E,sizeof(combatAdlibCarrierFlags));
-    memcpy(combatAdlibOperatorChannels,data+0x2C50,sizeof(combatAdlibOperatorChannels));
-    combatAdlibCachedScaledBend=(int32_t)((uint32_t)MwReadNativeWord(data,0x2C62)
-        |((uint32_t)MwReadNativeWord(data,0x2C64)<<16));
-    combatAdlibCachedTranspose=MwReadNativeWord(data,0x73F2);
-    uint16_t cachedRow=MwReadNativeWord(data,0x73F0);
+    /* 2B86. Three reference counts overlap the first six percussion
+     * bytes. Only the last five bytes of the mask directory start set. */
+    combatAdlibNoteReferences=(BtechAdlibNoteReferences){
+        .fields={.percussionMasks={0,0,0,0,0,0,16,8,4,2,1}}
+    };
+    /* 2BA0. Fourteen bytes per operator, including the waveform byte. */
+    static const uint8_t instruments[BTECH_OPL_DEFAULT_INSTRUMENTS][14]={
+        {1,1,3,15,5,0,1,3,15,0,0,0,1,0},
+        {0,1,1,15,7,0,2,4,0,0,0,1,0,0},
+        {0,0,0,10,4,0,8,12,11,0,0,0,1,0},
+        {0,0,0,13,4,0,6,15,0,0,0,0,1,0},
+        {0,12,0,15,11,0,8,5,0,0,0,0,0,0},
+        {0,4,0,15,11,0,7,5,0,0,0,0,0,0},
+        {0,1,0,15,11,0,5,5,0,0,0,0,0,0},
+        {0,1,0,15,11,0,7,5,0,0,0,0,0,0}
+    };
+    memcpy(combatAdlibDefaultInstruments,instruments,sizeof(instruments));
+
+    /* 2C10..2C61. Nine melodic pairs followed by five rhythm pairs.
+     * Each block of three channels occupies six of eight OPL registers. */
+    static const uint8_t mapping[]={0,3,1,4,2,5,6,9,7,10,8,11,12,15,13,16,14,17, 12,15,16,0,14,0,17,0,13,0};
+    memcpy(combatAdlibOperatorMapping,mapping,sizeof(mapping));
+    for (unsigned op=0;op<BTECH_OPL_OPERATORS;++op)
+    {
+        combatAdlibRegisterOffsets[op]=(op/6)*8+op%6;
+        combatAdlibCarrierFlags[op]=(op%6)>=3;
+        combatAdlibOperatorChannels[op]=(op/6)*3+op%3;
+    }
+    combatAdlibCachedScaledBend=-1; /* 2C62, before the first pitch bend. */
+
+    /* 6F78..73F3. The driver builds the frequency rows at installation. */
+    combatAdlibCachedTranspose=0;
     combatAdlibCachedFrequencyRow=NULL;
-    if (cachedRow>=0x7178 && cachedRow<0x73D0 && (cachedRow-0x7178)%24==0)
-        combatAdlibCachedFrequencyRow=combatAdlibFrequencies[(cachedRow-0x7178)/24];
-    combatAdlibTremolo=data[0x6F78];combatAdlibRhythm=data[0x6F79];
-    combatAdlibNoteSelect=data[0x6F90];combatAdlibBendScale=MwReadNativeWord(data,0x6F92);
-    combatAdlibWaveforms=MwReadNativeWord(data,0x6FF4);combatAdlibVibrato=data[0x7056];
-    combatAdlibPercussionKeys=data[0x706E];combatAdlibFrequencyStep=MwReadNativeWord(data,0x73D0);
-    memcpy(combatAdlibNotes,data+0x7070,sizeof(combatAdlibNotes));
-    memcpy(combatAdlibKeys,data+0x73D2,sizeof(combatAdlibKeys));
-    memcpy(combatAdlibOperators,data+0x707C,sizeof(combatAdlibOperators));
-    memcpy(combatAdlibLevels,data+0x73DE,sizeof(combatAdlibLevels));
-    memcpy(combatAdlibPitchClasses,data+0x6F94,sizeof(combatAdlibPitchClasses));
-    memcpy(combatAdlibOctaves,data+0x6FF6,sizeof(combatAdlibOctaves));
-    for (unsigned row=0;row<BTECH_OPL_FREQUENCY_ROWS;++row)
-        for (unsigned note=0;note<BTECH_OPL_SEMITONES;++note)
-            combatAdlibFrequencies[row][note]=MwReadNativeWord(data,0x7178+row*24+note*2);
+    combatAdlibTremolo=combatAdlibRhythm=combatAdlibVibrato=combatAdlibNoteSelect=0;
+    combatAdlibBendScale=combatAdlibWaveforms=combatAdlibFrequencyStep=0;
+    combatAdlibPercussionKeys=0;
+    memset(combatAdlibNotes,0,sizeof(combatAdlibNotes));
+    memset(combatAdlibKeys,0,sizeof(combatAdlibKeys));
+    memset(combatAdlibOperators,0,sizeof(combatAdlibOperators));
+    memset(combatAdlibLevels,0,sizeof(combatAdlibLevels));
+    memset(combatAdlibPitchClasses,0,sizeof(combatAdlibPitchClasses));
+    memset(combatAdlibOctaves,0,sizeof(combatAdlibOctaves));
+    memset(combatAdlibFrequencies,0,sizeof(combatAdlibFrequencies));
     for (unsigned channel=0;channel<BTECH_OPL_TUNING_CHANNELS;++channel)
     {
-        combatAdlibTransposes[channel]=MwReadNativeWord(data,0x6F7A+channel*2);
-        /* Fresh BSS row offsets are not dereferenced before table construction. */
-        uint16_t offset=MwReadNativeWord(data,0x7058+channel*2);
+        combatAdlibTransposes[channel]=0;
         combatAdlibFrequencyRows[channel]=NULL;
-        if (offset>=0x7178 && offset<0x73D0 && (offset-0x7178)%24==0)
-            combatAdlibFrequencyRows[channel]=combatAdlibFrequencies[(offset-0x7178)/24];
     }
-    return true;
 }

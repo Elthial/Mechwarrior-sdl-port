@@ -28,10 +28,19 @@ enum { COMBAT_DIRECTION_UP=1,COMBAT_DIRECTION_DOWN=2,COMBAT_DIRECTION_LEFT=4,COM
     BIOS_CONTROL_ESCAPE_KEY=(COMBAT_KEY_ESCAPE<<BIOS_KEY_SCAN_SHIFT)|('\x1B'|ASCII_CONTROL_MARKER) };
 extern uint16_t terminationFlag,combatInputScanCode,combatInputDirectionMask;
 extern uint16_t combatInputButton1State,combatInputButton0State,combatInputReplayCancelLatched;
-extern uint8_t heldDirectionKeyMasks[2],heldDirectionMasks[0x10];
+/* 304E:43E3. Direction indices 10..15 read the first six compatibility
+ * scans at 43ED. Both IRQ1 and 2F87 must see the same bytes. */
+typedef union BtechDirectionTable {
+    uint8_t masks[0x10];
+    struct {uint8_t directions[10],scans[COMBAT_KEYBOARD_COMPATIBILITY_CODES];} keys;
+} BtechDirectionTable;
+extern BtechDirectionTable directionTable;
+#define heldDirectionMasks directionTable.masks
+#define keyboardCompatibilityScans directionTable.keys.scans
+extern uint8_t heldDirectionKeyMasks[2];
 extern uint16_t keyboardLastKey;
 extern uint8_t keyboardUnshiftedCharacters[COMBAT_KEYBOARD_SCAN_CODES],keyboardShiftedCharacters[COMBAT_KEYBOARD_SCAN_CODES];
-extern uint8_t keyboardCompatibilityScans[COMBAT_KEYBOARD_COMPATIBILITY_CODES],keyboardCompatibilityReplacements[COMBAT_KEYBOARD_COMPATIBILITY_CODES];
+extern uint8_t keyboardCompatibilityReplacements[COMBAT_KEYBOARD_COMPATIBILITY_CODES];
 void BtechKeyboardInterrupt(void);
 void BtechRequestTermination(void);
 uint16_t BtechPopBiosKeyboardBuffer(void);

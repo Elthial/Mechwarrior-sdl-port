@@ -12,6 +12,7 @@
  * it. Visibility consumes only the signed low WORD of the resulting height. */
 uint16_t BtechSampleTerrainOrSurfaceHeight(const BtechPosition3D *position)
 {
+    if (btechHostCombatWork) ++btechHostCombatWork->terrainSamples;
     uint32_t magnitudeA=position->positionA,magnitudeB=position->positionB;
     if (magnitudeA==0x8000) magnitudeA=0x7FFF;
     else if ((int32_t)magnitudeA<0) magnitudeA=0-magnitudeA;
@@ -37,6 +38,7 @@ uint16_t BtechSampleTerrainOrSurfaceHeight(const BtechPosition3D *position)
  * then retain its LOW WORD. Probe endpoint/overshoot, not the initial point. */
 uint8_t BtechTestTerrainLineOfSight(const BtechPosition3D *start,const BtechPosition3D *end)
 {
+    if (btechHostCombatWork) ++btechHostCombatWork->sightLines;
     if ((int32_t)start->positionA>(int32_t)end->positionA)
     {const BtechPosition3D *swap=start;start=end;end=swap;}
     uint32_t deltaA=end->positionA-start->positionA;

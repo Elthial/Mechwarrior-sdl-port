@@ -2,7 +2,6 @@
 #include "mechwarrior/combat_input.h"
 #include "mechwarrior/combat_video.h"
 #include "mechwarrior/campaign_input.h"
-#include "mechwarrior/combat_installation.h"
 #include "mechwarrior/combat_mpu.h"
 #include <string.h>
 
@@ -17,7 +16,7 @@ static MwMusicTimerHandler previousTimerHandler;
  * agree on these bytes. This is the missing-ITM physical read edge, NOT a
  * fabricated zero instrument bank or a general DOS memory image. */
 enum { DOS_TONE_ZERO_WINDOW_START=0x1F4A,DOS_TONE_ZERO_WINDOW_BYTES=0x1D4,
-    DOS_DEFAULT_IRET_VECTOR=0x0070000E,DOS_TONE_VECTOR_PREFIX=6,
+    DOS_REFERENCE_CODE_SELECTOR=0x0810,DOS_DEFAULT_IRET_VECTOR=0x0070000E,DOS_TONE_VECTOR_PREFIX=6,
     HOST_REAL_MODE_ADDRESS_MASK=0xFFFFF,HOST_BIOS_MODEL_ADDRESS=0xFFFFE,HOST_BIOS_AT_MODEL=0xFC };
 static const uint32_t dosDefaultDivideVector=UINT32_C(0xF000CA60),dosPrintScreenVector=UINT32_C(0xF000FF54);
 static const uint8_t dosToneZeroWindow[DOS_TONE_ZERO_WINDOW_BYTES]={0};
@@ -31,7 +30,7 @@ static uint8_t ReadToneDosByte(uint16_t offset)
             vector=interruptVectors[0];
             if (!vector) vector=dosDefaultDivideVector;
             else if (vector==BTECH_DIVIDE_HANDLER_VECTOR)
-                vector+=((uint32_t)(HOST_DOS_COMBAT_CODE_SELECTOR-BTECH_IMAGE_LOAD_SELECTOR)<<16);
+                vector+=((uint32_t)(HOST_DOS_COMBAT_CODE_SELECTOR-DOS_REFERENCE_CODE_SELECTOR)<<16);
             else MwSdlFail("Unrecovered physical divide vector for tone fallback");
         }
         else

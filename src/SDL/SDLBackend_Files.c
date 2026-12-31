@@ -1,14 +1,10 @@
 #include "mechwarrior/port_diagnostics.h"
 #include "mechwarrior/dos_files.h"
-#include "mechwarrior/original_data.h"
-#include "mechwarrior/ega_campaign.h"
-#include "mechwarrior/campaign_events.h"
 #include <errno.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <ctype.h>
 #if defined(_WIN32)
 #include <io.h>
 #else
@@ -49,17 +45,80 @@ static uint16_t HostGetDosFileError(void)
     if (errno == EMFILE) return DOS_ERROR_TOO_MANY_FILES;
     return DOS_ERROR_ACCESS_DENIED;
 }
+
+static char DosUpper(char c)
+{
+    return c >= 'a' && c <= 'z' ? (char)(c - 'a' + 'A') : c;
+}
+static bool SameDosName(const char *left, const char *right)
+{
+    while (*left && *right)
+    {
+        if (DosUpper(*left++) != DosUpper(*right++)) return false;
+    }
+    return *left == *right;
+}
+
+/* Only the leaf is a DOS name. Keep the configured host directory verbatim
+ * and never redirect a create or truncate to a different spelling. */
+bool MwHostDosPath(char *path, size_t capacity, const char *directory, const char *filename, bool lookupResource)
+{
+    if (!*filename || strpbrk(filename, "/\\:") || !strcmp(filename, ".") || !strcmp(filename, ".."))
+    {
+        errno = EACCES;
+        return false;
+    }
+    int length = snprintf(path, capacity, "%s%s%s", directory, *directory ? "/" : "", filename);
+    if (length < 0 || (size_t)length >= capacity)
+    {
+        errno = ENOTDIR;
+        return false;
+    }
+#if defined(_WIN32)
+    (void)lookupResource; /* The Windows CRT already handles case-insensitive opens. */
+#else
+    if (!lookupResource) return true;
+    struct stat attributes;
+    if (stat(path, &attributes) != 0)
+    {
+        if (errno != ENOENT) return false;
+        DIR *entries = opendir(*directory ? directory : ".");
+        if (!entries) return false;
+        char *leaf = path + length - strlen(filename);
+        struct dirent *entry;
+        bool found = false;
+        while ((entry = readdir(entries)) != NULL)
+        {
+            if (!SameDosName(filename, entry->d_name)) continue;
+            /* Break ties consistently across filesystem enumeration orders. */
+            if (found && strcmp(leaf, entry->d_name) <= 0) continue;
+            /* ASCII folding preserves the checked byte length. */
+            strcpy(leaf, entry->d_name);
+            found = true;
+        }
+        closedir(entries);
+        if (!found) { errno = ENOENT; return false; }
+        if (stat(path, &attributes) != 0) return false;
+    }
+    if (!S_ISREG(attributes.st_mode))
+    {
+        errno = EACCES;
+        return false;
+    }
+#endif
+    return true;
+}
+
 static bool HostOpenFileReadWrite(const char *filename, uint16_t *handleOrError)
 {
     char path[HOST_PATH_BYTES];
     size_t length=strlen(filename);
-    bool saveFile=length>=4 && strcmp(filename+length-4,".GAM")==0;
+    bool saveFile=length>=4 && SameDosName(filename+length-4,".GAM");
     const char *directory=saveFile?campaignSaveDirectory:originalGameDirectory;
-    if (saveFile && (!directory[0] || strpbrk(filename,"/\\:")))
+    if (saveFile && !directory[0])
     {*handleOrError=DOS_ERROR_ACCESS_DENIED;return true;} /* Confined host DOS save mount. */
-    if (snprintf(path, sizeof(path), "%s%s%s", directory,
-        directory[0] ? "/" : "", filename) >= (int)sizeof(path))
-    { *handleOrError = DOS_ERROR_PATH_NOT_FOUND; return true; }
+    if (!MwHostDosPath(path, sizeof(path), directory, filename, !saveFile))
+    { *handleOrError = HostGetDosFileError(); return true; }
     for (uint16_t handle = DOS_FIRST_FILE_HANDLE; handle < DOS_FILE_HANDLE_COUNT; ++handle)
     {
         if (fileStreams[handle] != NULL) continue;
@@ -141,8 +200,8 @@ static bool HostAcceptSaveName(const char *name)
     const char *dot=strrchr(name,'.');
     if (!dot || dot==name || dot-name>8 || strchr(name,'.')!=dot || strlen(dot)!=4
         || strpbrk(name," /\\:*?\"<>|")) return false;
-    if (toupper((unsigned char)dot[1])!='G' || toupper((unsigned char)dot[2])!='A' || toupper((unsigned char)dot[3])!='M') return false;
-    for (size_t i=0;i<=strlen(name);++i) dtaFilename[i]=(char)toupper((unsigned char)name[i]);
+    if (!SameDosName(dot,".GAM")) return false;
+    for (size_t i=0;i<=strlen(name);++i) dtaFilename[i]=DosUpper(name[i]);
     return true;
 }
 static bool HostFindNextSave(void)
@@ -189,100 +248,3 @@ void MwHostCloseProcessFiles(void)
  * with SDL I/O later. No loader decisions or retries live here. */
 MwDosFileCalls mwDosFiles = { HostOpenFileReadWrite, HostReadFile, HostCloseFile, HostSeekFile,HostCreateFile,HostWriteFile,
     HostGetDtaFilename,HostFindFirstSave,HostFindNextSave };
-
-/* The original operating-system loader supplied executable-authored data.
- * Read the private installation at that boundary, decode named objects once,
- * then release the bytes. This is not a replacement campaign bootstrap. */
-bool MwHostLoadCampaignInitialData(const char *executablePath)
-{
-    enum { MZ_HEADER_BYTES=0x001C, MZ_PARAGRAPH_BYTES=0x0010,
-        ORIGINAL_LOAD_SEGMENT=0x0800, CAMPAIGN_DATA_SEGMENT=0x1090,
-        CAMPAIGN_DATA_BYTES=0x10000 };
-    uint8_t header[MZ_HEADER_BYTES];
-    FILE *file=fopen(executablePath,"rb");
-    if (!file) return false;
-    bool loaded=false;
-    uint8_t *data=NULL;
-    if (fread(header,1,sizeof(header),file)!=sizeof(header)
-        || header[0]!='M' || header[1]!='Z') goto finished;
-    uint16_t headerParagraphs=(uint16_t)(header[8]|((uint16_t)header[9]<<8));
-    if ((uint32_t)headerParagraphs*MZ_PARAGRAPH_BYTES<sizeof(header)) goto finished;
-    long dataPosition=(long)headerParagraphs*MZ_PARAGRAPH_BYTES
-        +(CAMPAIGN_DATA_SEGMENT-ORIGINAL_LOAD_SEGMENT)*MZ_PARAGRAPH_BYTES;
-    if (fseek(file,dataPosition,SEEK_SET)!=0) goto finished;
-    data=calloc(CAMPAIGN_DATA_BYTES,1);
-    if (!data) goto finished;
-    size_t bytesRead=fread(data,1,CAMPAIGN_DATA_BYTES,file);
-    /* Named initial data ends at A150. Later image bytes belong to other
-     * linked segments; the importer retains none of this temporary storage. */
-    if (bytesRead<0xA150 || ferror(file)) goto finished;
-    loaded=MwImportCampaignInitialData(data,CAMPAIGN_DATA_BYTES);
-finished:
-    free(data);
-    if (fclose(file)!=0) loaded=false;
-    return loaded;
-}
-
-bool MwHostLoadEgaInitialData(const char *executablePath)
-{
-    uint8_t header[0x001C];
-    FILE *file=fopen(executablePath,"rb");
-    if (!file) return false;
-    uint8_t *data=NULL;
-    bool loaded=false;
-    if (fread(header,1,sizeof(header),file)!=sizeof(header)
-        || header[0]!='M' || header[1]!='Z') goto finished;
-    uint16_t headerParagraphs=(uint16_t)(header[8]|((uint16_t)header[9]<<8));
-    if ((uint32_t)headerParagraphs*0x10<sizeof(header)
-        || fseek(file,(long)headerParagraphs*0x10,SEEK_SET)!=0) goto finished;
-    data=calloc(EGA_DATA_BYTE_COUNT,1);
-    if (!data) goto finished;
-    if (fread(data,1,EGA_DATA_BYTE_COUNT,file)<0x13DF || ferror(file)) goto finished;
-    /* Representation decoding only: the named overlay objects and unavoidable
-     * unchecked/font-code aliases all see the same original initial bytes. */
-    for (uint32_t at=0;at<EGA_DATA_BYTE_COUNT;++at)
-        EgaWriteOverlayByte((uint16_t)at,data[at]);
-    loaded=true;
-finished:
-    free(data);
-    if (fclose(file)!=0) loaded=false;
-    return loaded;
-}
-
-bool MwHostLoadCampaignEventText(const char *executablePath)
-{
-    uint8_t header[0x001C];
-    FILE *file=fopen(executablePath,"rb");
-    if (!file) return false;
-    bool loaded=false;
-    uint8_t *data=NULL;
-    if (fread(header,1,sizeof(header),file)!=sizeof(header) || header[0]!='M' || header[1]!='Z') goto finished;
-    uint16_t paragraphs=(uint16_t)(header[8]|((uint16_t)header[9]<<8));
-    long position=(long)paragraphs*0x10+(0x1AA5-0x0800)*0x10;
-    if ((uint32_t)paragraphs*0x10<sizeof(header) || fseek(file,position,SEEK_SET)!=0) goto finished;
-    data=malloc(EVENT_TEXT_STORAGE_END);
-    if (!data) goto finished;
-    if (fread(data,1,EVENT_TEXT_STORAGE_END,file)!=EVENT_TEXT_STORAGE_END || ferror(file)) goto finished;
-    loaded=MwImportCampaignEventText(data,EVENT_TEXT_STORAGE_END);
-finished:
-    free(data);
-    if (fclose(file)!=0) loaded=false;
-    return loaded;
-}
-
-bool MwHostLoadCampaignMusicData(const char *executablePath)
-{
-    uint8_t header[0x1C],data[0x0A12];
-    FILE *file=fopen(executablePath,"rb");
-    if (!file) return false;
-    bool loaded=false;
-    if (fread(header,1,sizeof(header),file)!=sizeof(header) || header[0]!='M' || header[1]!='Z') goto finished;
-    uint16_t paragraphs=(uint16_t)(header[8]|((uint16_t)header[9]<<8));
-    long position=(long)paragraphs*0x10+(0x28BE-0x0800)*0x10;
-    if ((uint32_t)paragraphs*0x10<sizeof(header) || fseek(file,position,SEEK_SET)!=0) goto finished;
-    if (fread(data,1,sizeof(data),file)!=sizeof(data) || ferror(file)) goto finished;
-    loaded=MwImportCampaignMusicData(data,sizeof(data));
-finished:
-    if (fclose(file)!=0) loaded=false;
-    return loaded;
-}

@@ -21,6 +21,29 @@ BtechRuntimeStream *BtechRuntimeStreamFindFreeSlot(void)
     /* Port failsafe; not an original DOS exit. */ MW_PORT_FAILSAFE("Unsupported native table overrun, not a silently extended table."); /* Unsupported native table overrun, not a silently extended table. */
 }
 
+static uint16_t FirstFreeDosHandle(void)
+{
+    uint16_t handle=0;
+    while (handle<runtimeHandleLimit && (runtimeHandleFlags[handle]&1)) ++handle;
+    return handle;
+}
+
+/* 0810:3D42..3D5F opens MW.EXE and immediately closes it without a read.
+ * The launcher is resident. Preserve the successful F7E2/E206 effects on
+ * the free slot and handle without opening a host file or allocating a buffer. */
+void BtechProbeResidentLauncher(void)
+{
+    BtechRuntimeStream *stream=BtechRuntimeStreamFindFreeSlot();
+    uint16_t handle=FirstFreeDosHandle();
+    if (!stream || handle>=runtimeHandleLimit) /* Port failsafe; not an original DOS exit. */ MW_PORT_FAILSAFE("No stream or DOS handle for launcher probe.");
+    size_t slot=(size_t)(stream-runtimeStreams);
+    ++streamSetupCounter;
+    runtimeStreamAuxiliaryFlags[slot]=0;
+    runtimeTemporaryFileIds[slot]=0;
+    stream->dosHandle=(uint8_t)handle;
+    runtimeHandleFlags[handle]=0;
+}
+
 /*0810:E2C0. Binary-read resource branch. F7E2's other modes and runtime buffer
  * error flags are not yet promoted; do not disguise them as host fopen behavior. */
 BtechRuntimeStream *BtechRuntimeStreamOpen(const char *filename,const char *mode)
@@ -28,8 +51,7 @@ BtechRuntimeStream *BtechRuntimeStreamOpen(const char *filename,const char *mode
     BtechRuntimeStream *stream=BtechRuntimeStreamFindFreeSlot();
     if (!stream) return NULL;
     if ((mode[0]!='r' && mode[0]!='w') || mode[1]!='b' || mode[2]) /* Port failsafe; not an original DOS exit. */ MW_PORT_FAILSAFE("Rejected condition: (mode[0]!='r' && mode[0]!='w') || mode[1]!='b' || mode[2]");
-    uint16_t handle=0;
-    while (handle<runtimeHandleLimit && (runtimeHandleFlags[handle]&1)) ++handle;
+    uint16_t handle=FirstFreeDosHandle();
     if (handle>=runtimeHandleLimit) return NULL;
     if (!btechHostOpenStream) /* Port failsafe; not an original DOS exit. */ MW_PORT_FAILSAFE("Rejected condition: !btechHostOpenStream");
     stream->file=btechHostOpenStream(filename,mode);

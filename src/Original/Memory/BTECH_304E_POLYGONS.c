@@ -1,5 +1,6 @@
 #include "mechwarrior/combat_polygons.h"
-#include "mechwarrior/native_address.h"
+#include "mechwarrior/combat_installation.h"
+#include <string.h>
 
 int16_t screenPolygonX[COMBAT_POLYGON_VERTEX_WORDS],screenPolygonY[COMBAT_POLYGON_VERTEX_WORDS];
 int16_t polygonWorkX[COMBAT_POLYGON_VERTEX_WORDS],polygonWorkY[COMBAT_POLYGON_VERTEX_WORDS];
@@ -16,24 +17,29 @@ uint16_t egaSpanRowsRemaining;
 void (*graphicsFillPolygonSpans)(const BtechPolygonSpan *);
 void (*graphicsDrawLine)(uint16_t,uint16_t,uint16_t,uint16_t,uint16_t);
 
-/* Executable IO projection only. Runtime uses these actual named owners. */
-bool BtechImportPolygonInitialData(const uint8_t *data,size_t bytes)
+/* 2EFC..2FED, 2FFC..331F, 3FD0..3FE5 and 4494..44A7. */
+void BtechInitializeFreshPolygonOwners(void)
 {
-    if (!data || bytes<0x10000 || MwReadNativeWord(data,0x3FE2)) return false;
-    polygonScanlineHeader=NULL;graphicsFillPolygonSpans=NULL;
+    polygonScanlineHeader=NULL;
+    graphicsFillPolygonSpans=NULL;
     graphicsDrawLine=NULL;
-    int16_t *coordinates[]={screenPolygonX,screenPolygonY,polygonWorkX,polygonWorkY,polygonOutlineX,polygonOutlineY};
-    for (uint16_t axis=0;axis<6;++axis)
-        for (uint16_t i=0;i<COMBAT_POLYGON_VERTEX_WORDS;++i) coordinates[axis][i]=(int16_t)MwReadNativeWord(data,0x2EFC+axis*0x28+i*2);
-    polygonVertexCount=MwReadNativeWord(data,0x2FEC);
-    for (uint16_t i=0;i<=COMBAT_SCREEN_HEIGHT;++i)
-    {polygonSpanStorage[i].endpoints.left=MwReadNativeWord(data,0x2FFC+i*4);polygonSpanStorage[i].endpoints.right=MwReadNativeWord(data,0x2FFE + i*4);}
-    polygonMinimumYVertexByteOffset=MwReadNativeWord(data,0x3FD0);polygonMaximumYVertexByteOffset=MwReadNativeWord(data,0x3FD2);
-    polygonFirstChainVertexCount=MwReadNativeWord(data,0x3FD4);polygonSecondChainVertexCount=MwReadNativeWord(data,0x3FD6);
-    polygonChainEdgesRemaining=MwReadNativeWord(data,0x3FD8);polygonChainVertexByteOffset=MwReadNativeWord(data,0x3FDA);
-    polygonSpanBoundaryByteOffset=MwReadNativeWord(data,0x3FDC);polygonPreviousVertexX=MwReadNativeWord(data,0x3FDE);
-    polygonPreviousVertexY=MwReadNativeWord(data,0x3FE0);polygonOutlineVertexCount=MwReadNativeWord(data,0x3FE4);
-    for (uint16_t i=0;i<8;++i) {egaPolygonLeadingMasks[i]=data[0x4494+i];egaPolygonTrailingMasks[i]=data[0x449C+i];}
-    egaSpanHighColour=data[0x44A4];egaSpanLowColour=data[0x44A5];egaSpanRowsRemaining=MwReadNativeWord(data,0x44A6);
-    return true;
+    memset(screenPolygonX,0,sizeof(screenPolygonX));
+    memset(screenPolygonY,0,sizeof(screenPolygonY));
+    memset(polygonWorkX,0,sizeof(polygonWorkX));
+    memset(polygonWorkY,0,sizeof(polygonWorkY));
+    memset(polygonOutlineX,0,sizeof(polygonOutlineX));
+    memset(polygonOutlineY,0,sizeof(polygonOutlineY));
+    memset(polygonSpanStorage,0,sizeof(polygonSpanStorage));
+    polygonVertexCount=polygonOutlineVertexCount=0;
+    polygonMinimumYVertexByteOffset=polygonMaximumYVertexByteOffset=0;
+    polygonFirstChainVertexCount=polygonSecondChainVertexCount=0;
+    polygonChainEdgesRemaining=polygonChainVertexByteOffset=polygonSpanBoundaryByteOffset=0;
+    polygonPreviousVertexX=polygonPreviousVertexY=0;
+    for (unsigned bit=0;bit<8;++bit)
+    {
+        egaPolygonLeadingMasks[bit]=UINT8_MAX>>bit;
+        egaPolygonTrailingMasks[bit]=(uint8_t)~egaPolygonLeadingMasks[bit];
+    }
+    egaSpanHighColour=egaSpanLowColour=0;
+    egaSpanRowsRemaining=0;
 }

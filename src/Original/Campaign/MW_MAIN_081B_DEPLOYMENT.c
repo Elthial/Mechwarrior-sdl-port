@@ -7,24 +7,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { COMBAT_DISK_TEXT_OFFSET=0x0F00, COMBAT_DISK_PROMPT_INSET=16,
-    COMBAT_DISK_PROMPT_COLUMNS=36, COMBAT_DISK_PROMPT_ROWS=8 };
-
-/* MW_MAIN081B:1423..144D. The successful close result is ignored. */
-void MwWaitForRequiredResourceFile(void)
-{
-    uint16_t fileHandle;
-    while (MwDosOpenResourceReadWrite(combatExecutableFilename,&fileHandle))
-    {
-        if (!mwCampaignInput.currentDefaultDrive) /* Port failsafe; not an original DOS exit. */ MW_PORT_FAILSAFE("Rejected condition: !mwCampaignInput.currentDefaultDrive");
-        combatDiskPrompt.driveLetter=mwCampaignInput.currentDefaultDrive()+'A';
-        MwNativeByteView text={(const uint8_t *)&combatDiskPrompt,COMBAT_DISK_TEXT_OFFSET,sizeof(combatDiskPrompt)};
-        (void)MwShowMonospaceTextPanel(COMBAT_DISK_PROMPT_INSET,COMBAT_DISK_PROMPT_INSET,
-            COMBAT_DISK_PROMPT_COLUMNS,COMBAT_DISK_PROMPT_ROWS,&text,text.nativeBase);
-    }
-    (void)MwDosCloseFile(fileHandle);
-}
-
 /* MW_MAIN081B:1C3E..1CCB. Readiness falls here; POP AX discards the callback
  * return before JMP1CD4/015F. Return codes below transport those JMPs only. */
 uint16_t MwResolveDeploymentOrExportCombatExchangeContinuation(void)
@@ -50,7 +32,8 @@ uint16_t MwResolveDeploymentOrExportCombatExchangeContinuation(void)
             return CAMPAIGN_CONTINUE_AFTER_ACTION;
         }
     }
-    MwWaitForRequiredResourceFile();
+    /* 081B:1423 only tests for the combat disk. The child is linked
+     * into the port, so continue at the successful return. */
     missionCategoryOrMemoryTier=(uint8_t)launcherMemoryTier;
     deploymentTerrainDetailLevel=campaignTerrainDetailLevel;
     /* Real launcher and child allocations are disjoint. Encode at their

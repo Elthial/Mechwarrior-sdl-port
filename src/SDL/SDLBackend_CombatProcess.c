@@ -1,4 +1,5 @@
 #include "SDLBackend.h"
+#include "mechwarrior/dos_files.h"
 #include "mechwarrior/launcher.h"
 #include "mechwarrior/combat_installation.h"
 #include "mechwarrior/combat_startup.h"
@@ -110,11 +111,8 @@ uint16_t MwSdlCombatDosAllocationCount(void)
 }
 static FILE *OpenStream(const char *filename,const char *mode)
 {
-    /* Original resources are flat installation files. Never change the shared
-     * working directory or let a native filename escape the installation. */
-    if (!filename[0] || strpbrk(filename,"/\\:")) return NULL;
     char path[4096];
-    if (snprintf(path,sizeof(path),"%s/%s",gameDirectory,filename)>=(int)sizeof(path)) return NULL;
+    if (!MwHostDosPath(path, sizeof(path), gameDirectory, filename, mode[0]=='r')) return NULL;
     return fopen(path,mode);
 }
 static int16_t CloseHandle(uint16_t handle)
@@ -160,10 +158,10 @@ bool MwSdlInitializeCombatProcess(const char *directory)
     btechHostCloseHandle=CloseHandle;btechHostWriteHandle=WriteHandle;btechHostTerminateChild=TerminateChild;
     return true;
 }
-bool MwSdlExecuteCombatChild(const char *path,const MwCampaignLaunch *launch,uint8_t audioCode,uint8_t *exitCode)
+bool MwSdlExecuteCombatChild(const MwCampaignLaunch *launch,uint8_t audioCode,uint8_t *exitCode)
 {
     if (childActive) MwSdlFail("Nested BTECH EXEC");
-    if (!BtechHostLoadInitialData(path)) return true;
+    BtechHostInitializeChildData();
     MwSdlResetCombatHardware();mwSdlCombatActive=true;
     MwSdlUpdateWindowTitle();
     /* MW.EXE's DOS tail is03,<graphics>,20,<audio>,0D. Phase/transfer live in
@@ -177,6 +175,7 @@ bool MwSdlExecuteCombatChild(const char *path,const MwCampaignLaunch *launch,uin
         MwSdlFail("Native BTECH main unexpectedly returned");
     }
     childActive=false;mwSdlCombatActive=false;
+    MwSdlResetCombatCpu();
     MwSdlUpdateWindowTitle();
     *exitCode=childExitCode;
     BtechHostDiscardChildData();

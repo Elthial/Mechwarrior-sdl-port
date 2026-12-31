@@ -1,5 +1,6 @@
 #include "mechwarrior/port_diagnostics.h"
 #include "mechwarrior/combat_render.h"
+#include "mechwarrior/combat_platform.h"
 #include <stdlib.h>
 
 /*22B6:13EB. Genuine NEAR counterpart to12C4, not a new game helper. */
@@ -53,6 +54,7 @@ void BtechTransformWordVectorToDword(const uint16_t source[3],const BtechOrienta
  * ADD fraction,0 clears carry: translation is a wrapped DWORD integer add. */
 void BtechCacheTransformedGeometryVector(uint8_t vectorIndex)
 {
+    if (btechHostCombatWork) ++btechHostCombatWork->wideVectors;
     if (vectorIndex>=GEOMETRY_CACHE_VERTICES) /* Port failsafe; not an original DOS exit. */ MW_PORT_FAILSAFE("Rejected condition: vectorIndex>=GEOMETRY_CACHE_VERTICES"); /* FF aliases X-cache bytes in the native code owner. */
     if (vertexNearPlaneState[vectorIndex]) return;
     vertexNearPlaneState[vectorIndex]=1;
@@ -81,6 +83,7 @@ void BtechCacheRotatedGeometryVector(uint8_t vectorIndex)
  * uint64_t only transports those48 bits. Callers test signed HIGH WORD. */
 uint64_t BtechGetWidePolygonFacingDotHighWord(uint8_t normalIndex,uint8_t firstVertexIndex)
 {
+    if (btechHostCombatWork) ++btechHostCombatWork->wideFacingTests;
     if (useViewBasisDirectly)
     {
         if (normalIndex>=GEOMETRY_CACHE_VERTICES || firstVertexIndex>=GEOMETRY_CACHE_VERTICES) /* Port failsafe; not an original DOS exit. */ MW_PORT_FAILSAFE("Rejected condition: normalIndex>=GEOMETRY_CACHE_VERTICES || firstVertexIndex>=GEOMETRY_CACHE_VERTICES"); /* FF geometry overread is outside the recovered array. */

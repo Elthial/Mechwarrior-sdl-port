@@ -20,6 +20,11 @@ Original executable behaviour and assembly remain the authority for uncertain
 logic. The detailed annotations, provenance ledgers, Reko projects and regression
 harnesses are maintained separately in the reverse-engineering repository.
 
+The port replaces the DOS programs. Build, packaging and play must work
+without them or any extracted program images. Preserve the resident exchange
+across child launches and restore each child's writable data on entry.
+Keep original resource reads and their failure paths intact.
+
 Build success is not a claim of complete campaign or audiovisual equivalence.
 Exercise real contracts, losses, retreat, save/load and campaign return before
 claiming gameplay coverage. See [current limits](RUNTIME_STATUS.md) and

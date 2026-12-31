@@ -65,7 +65,6 @@ extern MwMarketUnitListRow marketUnitListRows[0x0D];
 extern MwComponentConditionTextRow marketSystemConditionRows[0x0A], marketWeaponConditionRows[0x0A];
 extern MwServiceCaption marketComponentDone;
 extern MwServiceCaption marketWeaponHeading;
-extern MwServiceCaption positionedText;
 extern MwBodyConditionText marketBodyCondition;
 extern MwUiMenu rearmConfirmationMenu, saleConfirmationMenu, marketUnitListMenu;
 extern MwUiMenu marketMechMenu, marketDropShipMenu, marketComponentMenu, mechComplexMenu;

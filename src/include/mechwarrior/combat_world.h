@@ -110,7 +110,6 @@ extern BtechCameraContext *orderMapCameraContext,*playerPoseCameraContext;
 extern uint16_t specialTargetDamageRemaining;
 extern uint16_t headingRatioAngles[0x200]; /* Authored CS22B6, not304E. */
 extern uint8_t vertexNearPlaneState[0xFF];
-bool BtechImportWorldInitialData(const uint8_t *data,size_t bytes,const uint8_t *segment22B6,size_t segmentBytes);
 void BtechLoadScenarioAndWorld(uint16_t scenarioIndex);
 void BtechLoadTerrainWorldResources(void);
 void BtechLoadCombatChassisResourceBanks(void);

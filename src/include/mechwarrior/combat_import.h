@@ -12,7 +12,9 @@ enum { COMBAT_STAGE_PROFILES=9,COMBAT_STAGES_PER_PROFILE=3,COMBAT_MISSION_COUNT=
     COMBAT_PLANETARY_ASSAULT=0x10,COMBAT_EXTENDED_SIEGE=0x11,
     COMBAT_SCENARIO_COUNT=0x14,COMBAT_NO_ASSIGNMENT=0xFFFF,
     COMBAT_PREPARE_DELAY=0x78,COMBAT_CHECKSUM_BYTES=0x12C,
-    COMBAT_TEMPLATE_WARHAMMER=5,COMBAT_TEMPLATE_BATTLEMASTER=7,
+    COMBAT_TEMPLATE_LOCUST=0,COMBAT_TEMPLATE_JENNER=1,COMBAT_TEMPLATE_PHOENIX_HAWK=2,
+    COMBAT_TEMPLATE_SHADOW_HAWK=3,COMBAT_TEMPLATE_RIFLEMAN=4,COMBAT_TEMPLATE_WARHAMMER=5,
+    COMBAT_TEMPLATE_MARAUDER=6,COMBAT_TEMPLATE_BATTLEMASTER=7,
     COMBAT_BODY_LEFT_ARM=0,COMBAT_BODY_RIGHT_ARM=1,COMBAT_MOVEMENT_FALLEN=1,
     COMBAT_WORLD_OBJECT_HIDDEN=0x80 };
 typedef struct BtechCombatStageProfile {uint16_t missionCodes[COMBAT_STAGES_PER_PROFILE];} BtechCombatStageProfile;
@@ -76,9 +78,7 @@ extern uint8_t combatDefaultCommanderNameBytes[10];
 extern uint16_t savedArgumentCount;
 extern const char *const *savedArguments;
 extern BtechUnitControlState *activeUnitControl;
-extern uint16_t startupControlMovementAlias;
 
-bool BtechImportCombatStageInitialData(const uint8_t *data,size_t byteCount);
 /* Native has no source arguments. This WORD is explicitly host transport for
  * the observable preceding sound-loader stack residue, NEVER a Reko seed. */
 void BtechPrepareCampaignCombatStage(uint16_t inheritedSoundStreamIdentity);

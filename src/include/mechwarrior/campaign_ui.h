@@ -105,7 +105,7 @@ void MwShowPendingNotifications(void);
 /* Original CALL AX/BX transport. Bind native offsets to actual converted
  * callees. Unbound nonzero offsets fail; they are never success stubs. */
 extern void (*campaignNearCallback)(uint16_t codeOffset);
-extern uint8_t hubFirstNavigationProbe,hubSecondNavigationProbe,hubThirdNavigationProbe;
+void MwInitializeCampaignUi(void);
 /* Return transports the native shared exit JMP, not an AX/native RET result. */
 uint16_t MwCampaignUiEventLoop(void);
 /* Shared1909 entry or its1A0D post-event label. Host JMP transport only. */

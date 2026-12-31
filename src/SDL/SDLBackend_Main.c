@@ -4,6 +4,7 @@
 #include "mechwarrior/campaign_ui.h"
 #include "mechwarrior/original_data.h"
 #include "mechwarrior/dos_files.h"
+#include "mechwarrior/ega_campaign.h"
 #include "mechwarrior/launcher.h"
 #include "mechwarrior/campaign_startup.h"
 #include "mechwarrior/combat_startup.h"
@@ -13,7 +14,6 @@
 
 static uint8_t *resourceAllocations[8];
 static uint16_t allocationCount;
-static char installationDirectory[4096];
 static bool initialized;
 
 static void ReleaseChildResources(void)
@@ -27,18 +27,16 @@ static void ReleaseChildResources(void)
 }
 static bool ExecuteChild(const char *filename,const MwCampaignLaunch *launch,uint8_t audioCode,uint8_t *exitCode)
 {
-    char path[4096];
-    if (snprintf(path,sizeof(path),"%s/%s",installationDirectory,filename)>=(int)sizeof(path)) return true;
-    FILE *file=fopen(path,"rb");
-    if (!file) return true;
-    if (fclose(file)!=0) return true;
+    if (!strcmp(filename,launcherCombatFilename))
+    {
+        ReleaseChildResources();
+        return MwSdlExecuteCombatChild(launch,audioCode,exitCode);
+    }
+    if (strcmp(filename,launcherCampaignFilename)) MwSdlFail("Unknown launcher child executable");
+    /* The campaign name identifies the resident EXEC target. Keep input,
+     * ticks, physical video and the resident exchange across child loads. */
     ReleaseChildResources();
-    if (!strcmp(filename,"BTECH.EXE")) return MwSdlExecuteCombatChild(path,launch,audioCode,exitCode);
-    if (strcmp(filename,"MW_MAIN.EXE")) MwSdlFail("Unknown launcher child executable");
-    /* Fresh DOS child image on EACH execution, then0002 decides new/resume.
-     * Keep input/ticks, physical video and resident exchange alive across EXEC. */
-    if (!MwHostLoadCampaignInitialData(path) || !MwHostLoadCampaignEventText(path)
-        || !MwHostLoadCampaignMusicData(path)) return true;
+    MwInitializeCampaignData();
     *exitCode=(uint8_t)MwRunCampaignProgram(launch,audioCode);
     ReleaseChildResources();
     return false;
@@ -91,9 +89,8 @@ static bool LoadOverlay(const char *filename,uint16_t selector)
 {
     (void)selector;
     if (strcmp(filename,"MW_EGA.EXE")) MwSdlFail("Only the native EGA overlay is converted");
-    char path[4096];
-    if (snprintf(path,sizeof(path),"%s/%s",installationDirectory,filename)>=(int)sizeof(path)) return true;
-    return !MwHostLoadEgaInitialData(path);
+    EgaInitializeOverlay();
+    return false;
 }
 static uint16_t ResetMouse(void) {return UINT16_MAX;} /* SDL supplies the INT33-equivalent boundary. */
 static void DosString(const char *text)
@@ -105,29 +102,12 @@ static void UnsupportedCampaignCall(uint16_t codeOffset)
      * slot may still contain an unrelated device-probe diagnostic. */
     SDL_ClearError();MwSdlFail("Unconverted campaign callback");
 }
-static bool LoadResidentLauncher(const char *path)
-{
-    uint8_t header[0x1C],data[0x09EE];FILE *file=fopen(path,"rb");if (!file) return false;
-    bool loaded=false;
-    if (fread(header,1,sizeof(header),file)!=sizeof(header) || header[0]!='M' || header[1]!='Z') goto finished;
-    uint16_t paragraphs=(uint16_t)(header[8]|((uint16_t)header[9]<<8));
-    /* MW.EXE load0800, resident data0806, real transfer offset0004. */
-    if (fseek(file,(long)paragraphs*0x10+0x60,SEEK_SET)!=0) goto finished;
-    if (fread(data,1,sizeof(data),file)!=sizeof(data) || ferror(file)) goto finished;
-    loaded=MwImportLauncherInitialData(data,sizeof(data));
-finished:
-    if (fclose(file)!=0) loaded=false;
-    return loaded;
-}
 bool MwSdlInitialize(const char *gameDirectory,const char *captureDirectory)
 {
-    if (initialized || strlen(gameDirectory)>=sizeof(installationDirectory)) return false;
-    strcpy(installationDirectory,gameDirectory);
-    char path[4096];
-    if (snprintf(path,sizeof(path),"%s/MW_MAIN.EXE",gameDirectory)>=(int)sizeof(path)
-        || !MwHostLoadCampaignInitialData(path) || !MwHostLoadCampaignEventText(path)
-        || !MwHostLoadCampaignMusicData(path) || !MwHostSetOriginalGameDirectory(gameDirectory)) return false;
-    if (snprintf(path,sizeof(path),"%s/MW.EXE",gameDirectory)>=(int)sizeof(path) || !LoadResidentLauncher(path)) return false;
+    if (initialized) return false;
+    MwInitializeCampaignData();
+    if (!MwHostSetOriginalGameDirectory(gameDirectory)) return false;
+    MwInitializeResidentLauncher();
     if (!SDL_Init(SDL_INIT_VIDEO|SDL_INIT_AUDIO|SDL_INIT_EVENTS)) return false;
     const char *configuredSaveDirectory=getenv("MECHWARRIOR_SAVE_DIRECTORY");
     bool saveDirectorySet;

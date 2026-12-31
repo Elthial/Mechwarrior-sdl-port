@@ -1,7 +1,7 @@
 # Playing the experimental build
 
-Build with the existing SDL3 dependency, then launch against your own original
-installation:
+Build with SDL3, then point the launcher at your [game resources](ORIGINAL_GAME.md).
+You can omit every original DOS program.
 
 ```powershell
 ./src/Build.ps1 -Configuration Release -SDL3Directory 'D:/Libraries/SDL3/cmake'

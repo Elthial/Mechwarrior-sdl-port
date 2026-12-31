@@ -52,10 +52,9 @@ Dependencies are not silently downloaded.
 
 Alternatively place private files in ignored `assets/original-game`. Saves and
 F12 captures go to ignored local directories, not into the original installation.
-The runtime reads original executable-authored tables as well as resource files;
-copying just the TBL/BMP assets is insufficient. Keep SDL3.dll next to the built
+You can omit all original DOS executables. Keep the [original game resources](docs/ORIGINAL_GAME.md),
+including the fonts, sound banks and music. Keep SDL3.dll next to the built
 executable. Open `MechWarrior.slnx` for Visual Studio source navigation.
-The [reviewed executable hashes](docs/SUPPORTED_VERSIONS.md) identify the tested revision.
 See [build instructions](docs/BUILDING.md) for direct CMake and Visual Studio setup.
 
 Arrows/Enter operate campaign menus. In combat: Up/Down throttle, Left/Right
